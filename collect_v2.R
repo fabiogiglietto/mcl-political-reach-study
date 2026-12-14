@@ -1,6 +1,7 @@
 # =============================================================================
 # Non-political comparison Pages, collection (step 6 of plan_v2.md)
-# R3.9, "When Platforms Demote Politics", Media and Communication 13549
+# R3.9, "When Platforms Demote Politics", Media and Communication 13549 (BR),
+# and the Italian MPs paper (IT)
 #
 # Runs inside Meta's SRE (R kernel, reticulate, MCL API v6.0). SPENDS QUERY
 # BUDGET. Read the whole file before running it.
@@ -26,7 +27,7 @@
 if (!exists("COUNTRY")) COUNTRY <- "BR"
 if (!exists("OUT_ROOT")) OUT_ROOT <- "comparison_pages"
 
-# Paste the list printed by comparison_pages_v2.R, step 5. IDs are character.
+# Paste the list printed by comparison_pages_v2.R (end of step 5). IDs are character.
 if (!exists("FINAL_IDS")) FINAL_IDS <- c(
   # "1234567890123456",
 )
@@ -53,8 +54,11 @@ client$set_default_version("6.0")
 FIELDS <- "id,creation_time,text,statistics,content_type,surface,post_owner,is_verified,is_branded_content"
 REQUIRED <- c("statistics.views", "surface.id", "creation_time")
 
-WINDOW_START <- as.POSIXct("2021-01-03 00:00:00", tz = "UTC")
-WINDOW_END   <- as.POSIXct("2025-12-27 23:59:59", tz = "UTC")
+# Study window per country, as in comparison_pages_v2.R (complete Sunday weeks).
+WINDOW <- list(BR = c("2021-01-03", "2025-12-27"), IT = c("2021-01-03", "2025-11-29"))
+stopifnot("COUNTRY must be IT or BR" = COUNTRY %in% names(WINDOW))
+WINDOW_START <- as.POSIXct(paste(WINDOW[[COUNTRY]][1], "00:00:00"), tz = "UTC")
+WINDOW_END   <- as.POSIXct(paste(WINDOW[[COUNTRY]][2], "23:59:59"), tz = "UTC")
 SPLIT_ABOVE  <- 90000          # page-years above this are split into quarters
 MAX_SNAPSHOTS <- 90            # the cap is 100 concurrent SNAPSHOT jobs per user
 FREE_SLOTS_BY_DELETING <- TRUE # delete OUR jobs once downloaded, only when slots run out

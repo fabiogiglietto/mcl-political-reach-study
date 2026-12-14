@@ -1,20 +1,29 @@
 # =============================================================================
 # Non-political comparison Pages, discovery (steps 1-5 of plan_v2.md)
-# R3.9, "When Platforms Demote Politics", Media and Communication 13549
+# R3.9, "When Platforms Demote Politics", Media and Communication 13549 (BR),
+# and the Italian MPs paper (IT). Same procedure; country settings below.
 #
 # Runs inside Meta's SRE (R kernel, reticulate, MCL API v6.0). It calls only
-# sync `preview`, `estimate` and `budgets` endpoints, which cost no budget
-# [verified 2026-12-14]. It contains NO client$post() call, so it cannot
-# submit an async job. Collection is in collect_v2.R.
+# sync `preview`, `estimate` and `budgets` endpoints. Page lookups and
+# estimates cost no budget; post previews count the rows they return
+# (query usage rose about 1,000 per 50 five-post previews, 14 Dec 2026), so
+# steps 1-5 cost about 1,000 rows. It contains NO client$post() call, so it
+# cannot submit an async job. Collection is in collect_v2.R.
 #
 # The frame is built OUTSIDE the SRE by frame_wikidata.R (Wikidata items with
 # a Facebook username, ranked by 2020 Wikipedia pageviews), imported in the
 # Content Library UI as one producer list per country, and given an API list
-# ID there. Before running, paste two things into a notebook cell (cells
-# survive the monthly wipe; files do not):
-#   LIST_ID        the API list ID, e.g. "2026-12-14-ghue"
-#   RANK_USERNAMES the ranked usernames printed by frame_wikidata.R
-#                  (data/frame/rank_{IT,BR}.R)
+# ID there. Before running, paste into a notebook cell (cells survive the
+# monthly wipe; files do not) COUNTRY, LIST_ID and the contents of
+# data/frame/rank_{IT,BR}.R written by frame_wikidata.R:
+#   RANK_USERNAMES the usernames ranked by 2020 Wikipedia pageviews
+#   RANK_FAMILY    the Wikidata family of each (music, sport, entertainment,
+#                  brand, culture, screen, drop)
+#
+# No hand screening by default. Pages are kept on their public Wikidata
+# family plus their MCL categories; ambiguous Pages are excluded, not coded.
+# Two coders only audit a random 50 kept Pages (step 5) to report how often
+# the automatic rule lets a political Page through.
 #
 # Why not discover Pages inside MCL: a posts search needs one of q, link,
 # post_ids or surface_ids, and a Pages search needs q or page_ids, even with
@@ -38,14 +47,23 @@ library(readr)
 OUT_DIR <- file.path(OUT_ROOT, COUNTRY)
 dir.create(OUT_DIR, recursive = TRUE, showWarnings = FALSE)
 
-# Study window and phases: UTC, Sunday-to-Saturday weeks, as in the paper.
-WINDOW_START <- as.POSIXct("2021-01-03 00:00:00", tz = "UTC")
-WINDOW_END   <- as.POSIXct("2025-12-27 23:59:59", tz = "UTC")
-PHASES <- tibble(
-  phase = c("T0", "T1", "T2", "T3"),
-  start = as.Date(c("2021-01-03", "2021-09-26", "2023-04-30", "2025-03-09")),
-  end   = as.Date(c("2021-09-25", "2023-04-29", "2025-03-08", "2025-12-27"))
-)
+# Study window and phases per country: UTC, complete Sunday-to-Saturday weeks,
+# breakpoints as in each paper. BR: the MoC manuscript. IT: the Italian paper
+# (config/italy_config.yaml; study period 2021-01-01 to 2025-11-30 trimmed to
+# complete weeks, as notebooks/02_data_cleaning.ipynb does).
+STUDY <- list(
+  BR = list(window = c("2021-01-03", "2025-12-27"),
+            breaks = c("2021-09-26", "2023-04-30", "2025-03-09")),
+  IT = list(window = c("2021-01-03", "2025-11-29"),
+            breaks = c("2021-09-19", "2023-01-01", "2025-03-09")))
+stopifnot("COUNTRY must be IT or BR" = COUNTRY %in% names(STUDY))
+study_phases <- function(s) {
+  b <- as.Date(s$breaks); w <- as.Date(s$window)
+  tibble(phase = paste0("T", 0:3), start = c(w[1], b), end = c(b - 1, w[2]))
+}
+WINDOW_START <- as.POSIXct(paste(STUDY[[COUNTRY]]$window[1], "00:00:00"), tz = "UTC")
+WINDOW_END   <- as.POSIXct(paste(STUDY[[COUNTRY]]$window[2], "23:59:59"), tz = "UTC")
+PHASES <- study_phases(STUDY[[COUNTRY]])
 
 # --- Client ------------------------------------------------------------------
 if (!exists("client")) {
@@ -163,12 +181,14 @@ normalise_categories <- function(pages) {
 if (!exists("LIST_ID")) LIST_ID <- c(IT = "2026-12-14-fqfl", BR = "2026-12-14-ghue")[[COUNTRY]]
 if (!exists("RANK_USERNAMES")) stop("paste RANK_USERNAMES from data/frame/rank_", COUNTRY,
                                     ".R into a cell first")
+if (!exists("RANK_FAMILY")) stop("paste RANK_FAMILY from data/frame/rank_", COUNTRY,
+                                 ".R into a cell first")
 stopifnot("LIST_ID must be an API list ID (YYYY-MM-DD-xxxx)" =
             is.character(LIST_ID) && grepl("^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z-]+$", LIST_ID),
           "RANK_USERNAMES must be a character vector" =
-            is.character(RANK_USERNAMES) && length(RANK_USERNAMES) > 0)
-T0_START <- as.POSIXct(paste(PHASES$start[1], "00:00:00"), tz = "UTC")
-T0_END   <- as.POSIXct(paste(PHASES$end[1], "23:59:59"), tz = "UTC")
+            is.character(RANK_USERNAMES) && length(RANK_USERNAMES) > 0,
+          "RANK_FAMILY must match RANK_USERNAMES" =
+            is.character(RANK_FAMILY) && length(RANK_FAMILY) == length(RANK_USERNAMES))
 
 # =============================================================================
 # Step 1: read the producer list. Facebook lists hold Pages and profiles; the
@@ -211,39 +231,35 @@ cat(length(not_returned), "list Pages not returned by pages/preview; dropped and
     "in the flow diagram\n")
 
 # =============================================================================
-# Step 3: rank by 2020 Wikipedia pageviews (the order of RANK_USERNAMES), then
-# classify by category.
-#   drop   - any category on DROP, or matching DROP_PATTERN (catches labels
-#            that the list misses or that come back localised)
-#   keep   - every category on KEEP (and at least one category)
-#   screen - everything else, Pages with no category, and Pages that have
-#            run political or social-issue ads
+# Step 3: rank by 2020 Wikipedia pageviews (the order of RANK_USERNAMES) and
+# classify, with no hand coding.
+#   drop   - Wikidata family "drop" (pundits, clergy, armed forces, unions,
+#            charities...), or any MCL category on DROP / matching DROP_PATTERN
+#   keep   - Wikidata family music, sport, entertainment, brand or culture,
+#            and no MCL category on DROP or SCREEN_CATS
+#   screen - everything else: Wikidata "screen" (news anchors, academics,
+#            universities, public bodies, places), a SCREEN_CATS category, or
+#            a Page not matched to the ranking. Excluded, not coded.
+# Pages that have run political or social-issue ads are kept and flagged:
+# the analysis drops them in a robustness check.
 # Pages are matched to the ranking by username. A Page imported through an
-# old-style or numeric URL may not match; it is ranked last and counted.
+# old-style or numeric URL may not match; it has no family and is excluded.
 # =============================================================================
-rank_tbl <- tibble(username = tolower(RANK_USERNAMES), wiki_rank = seq_along(RANK_USERNAMES)) |>
+rank_tbl <- tibble(username = tolower(RANK_USERNAMES), wiki_rank = seq_along(RANK_USERNAMES),
+                   family = RANK_FAMILY) |>
   distinct(username, .keep_all = TRUE)
 pages <- pages |>
   mutate(username_l = tolower(if ("username" %in% names(pages)) username else NA_character_)) |>
   left_join(rank_tbl, by = c("username_l" = "username"))
 cat(sum(is.na(pages$wiki_rank)), "of", nrow(pages), "Pages not matched to the ranking by",
-    "username: ranked last\n")
+    "username: excluded\n")
 pages$wiki_rank[is.na(pages$wiki_rank)] <- length(RANK_USERNAMES) + 1L
 
 category_values <- tibble(category = unlist(pages$cats)) |> count(category, sort = TRUE)
 print(category_values, n = 200)
 write_csv(category_values, file.path(OUT_DIR, "category_values.csv"))  # labels + counts only
 
-KEEP <- c("Movie", "Fictional Character", "Video Game", "Gaming Video Creator",
-          "Athlete", "Sports Team", "Sports League", "Amateur Sports Team", "Sports",
-          "Musician/Band", "Musician", "Artist", "Album", "Dancer",
-          "Food & Beverage", "Kitchen/Cooking", "Restaurant", "Recipe", "Bakery",
-          "Brand", "Product/Service", "Shopping & Retail", "Clothing (Brand)",
-          "Beauty, Cosmetic & Personal Care", "Motor Vehicle Company", "App Page",
-          "Pet", "Animal", "Travel Company", "Hotel", "Fashion Model", "Games/Toys")
-# Moved from KEEP to the hand screen in v2: "TV Show" (includes political talk
-# shows), "Comedian" (Brazilian humor pages are a known political channel),
-# "Interest" (a catch-all).
+KEEP_FAMILIES <- c("music", "sport", "entertainment", "brand", "culture")
 DROP <- c("Politician", "Political Party", "Political Organization",
           "Political Candidate", "Government Official", "Government Organization",
           "Public & Government Service", "News & Media Website", "Media/News Company",
@@ -254,67 +270,136 @@ DROP <- c("Politician", "Political Party", "Political Organization",
 DROP_PATTERN <- paste0("politic|government|governo|parlament|deputad|senador|vereador|",
                        "news|not[ií]cia|journalis|jornal|giornal|party|partido|partito|",
                        "candidat|ngo\\b|nonprofit|non-profit|ong\\b|\\bcause\\b|church|",
-                       "igreja|chiesa|relig|advoca|activis|ativis|attivis")
+                       "igreja|chiesa|relig|advoca|activis|ativis|attivis|labor union|",
+                       "armed forces|law enforcement")
+# Kept families whose MCL category signals political talk or satire: excluded
+# ("Comedian": Brazilian humor Pages are a known political channel; "TV Show":
+# includes political talk shows).
+SCREEN_CATS <- c("Comedian", "TV Show", "Talk Show", "Interest")
 norm <- function(x) tolower(trimws(x))
 
 classified <- pages |>
-  transmute(id, name, wiki_rank, follower_count = as.numeric(follower_count),
-            about = if ("about" %in% names(pages)) about else NA_character_,
+  transmute(id, name, wiki_rank, family, follower_count = as.numeric(follower_count),
             political_ads = if ("page_transparency.has_run_political_ads" %in% names(pages))
               as.logical(page_transparency.has_run_political_ads) else NA,
             cats) |>
   mutate(categories = map_chr(cats, \(x) paste(x, collapse = " | ")),
-         n_cats     = lengths(cats),
-         any_drop   = map_lgl(cats, \(x) any(norm(x) %in% norm(DROP)) ||
+         cat_drop   = map_lgl(cats, \(x) any(norm(x) %in% norm(DROP)) ||
                                          any(grepl(DROP_PATTERN, norm(x)))),
-         all_keep   = map_lgl(cats, \(x) length(x) > 0 && all(norm(x) %in% norm(KEEP))),
-         decision   = case_when(any_drop ~ "drop",
-                                all_keep & !coalesce(political_ads, FALSE) ~ "keep",
+         cat_screen = map_lgl(cats, \(x) any(norm(x) %in% norm(SCREEN_CATS))),
+         decision   = case_when(cat_drop | family %in% "drop" ~ "drop",
+                                family %in% KEEP_FAMILIES & !cat_screen ~ "keep",
                                 TRUE ~ "screen"),
-         reason     = case_when(any_drop ~ "political/news/advocacy category",
-                                n_cats == 0 ~ "no category",
-                                coalesce(political_ads, FALSE) ~ "has run political or issue ads",
-                                all_keep ~ "all categories non-political",
-                                TRUE ~ "broad or unlisted category")) |>
+         reason     = case_when(family %in% "drop" ~ "Wikidata: political/news/advocacy/state",
+                                cat_drop ~ "MCL category: political/news/advocacy",
+                                is.na(family) ~ "not matched to the ranking",
+                                family == "screen" ~ "Wikidata: ambiguous (news, academia, public body, place)",
+                                cat_screen ~ "MCL category: comedy/talk/interest",
+                                TRUE ~ paste("Wikidata family:", family))) |>
   select(-cats) |>
   arrange(wiki_rank)
 print(count(classified, decision, reason))
+cat("Kept Pages that have run political or social-issue ads (flagged, not excluded):",
+    sum(classified$decision == "keep" & coalesce(classified$political_ads, FALSE)), "\n")
 write_csv(count(classified, decision, reason), file.path(OUT_DIR, "classification_counts.csv"))
+write_csv(count(filter(classified, decision == "keep"), family),
+          file.path(OUT_DIR, "keep_families.csv"))
 
 # =============================================================================
-# Step 4: hand-screen material, inside the SRE only. The SCREEN_MAX
-# highest-ranked keep and screen Pages, each with its five most-viewed T0
-# posts (a surface_ids search, which needs no keyword). Two coders read name,
-# About, categories and posts, then fill family, coder1 and coder2.
+# Step 4: sizing and the final list, free (estimate + budgets).
+# Kept Pages are taken round-robin across families, highest 2020 pageviews
+# first. Each is estimated per phase (4 calls) only when reached, and the walk
+# stops at TARGET_ROWS, so no estimate is spent on Pages the budget cannot
+# take. Pages estimating 0 posts in some phase are skipped (likely inactive).
+# Estimates are coarse and not additive at small counts (mcl-api skill,
+# verified 2026-10-14): they size the collection; the paper's activity filter
+# is applied to the collected posts, as for the politicians.
+# Set TARGET_ROWS in a cell to override (e.g. to plan while the budget is
+# being spent on another country).
 # =============================================================================
-SCREEN_MAX <- 150L
-to_screen <- classified |> filter(decision != "drop") |> slice_head(n = SCREEN_MAX)
-
-text_file <- file.path(OUT_DIR, "screen_posts.rds")
-screen_posts <- if (file.exists(text_file)) readRDS(text_file) else tibble(surface_id = character())
-todo <- setdiff(to_screen$id, screen_posts$surface_id)
-if (length(todo)) {
-  new <- map(todo, \(pid) {
-    d <- safe_get_data(mcl_get("facebook/posts/preview",
-           list("surface_ids" = list(pid), "since" = epoch(T0_START), "until" = epoch(T0_END),
-                "sort" = "most_to_least_views", "fields" = "id,text,statistics{views}",
-                "limit" = 5L)))
-    if (is.null(d)) tibble(surface_id = pid) else mutate(d, surface_id = pid)
-  }) |> list_rbind()
-  screen_posts <- bind_rows(screen_posts, new)
-  saveRDS(screen_posts, text_file)
+PHASE_WIN <- PHASES |>
+  transmute(phase, start = as.POSIXct(paste(start, "00:00:00"), tz = "UTC"),
+            end = as.POSIXct(paste(end, "23:59:59"), tz = "UTC"))
+estimate_one <- function(pid, start, end) {
+  e <- mcl_get("facebook/posts/estimate",
+               list("surface_ids" = list(pid), "since" = epoch(start), "until" = epoch(end)))
+  as.numeric(e$estimated_results %||% NA)
 }
-saveRDS(list(classified = classified, screen_posts = screen_posts),
-        file.path(OUT_DIR, "screen_material.rds"))
 
-coding_file <- file.path(OUT_DIR, "coding.csv")
-if (!file.exists(coding_file)) {
-  to_screen |>
-    transmute(id, name, wiki_rank, categories, reason, follower_count,
-              family = NA_character_, coder1 = NA_character_, coder2 = NA_character_) |>
-    write_csv(coding_file, na = "")
-  cat("\nWrote", coding_file, "-", nrow(to_screen), "Pages. Fill family, coder1 and",
-      "coder2 (keep/drop), then rerun from step 5.\n")
+budget <- read_budget()
+headroom <- budget$max_usage_limit - budget$total_usage
+if (!exists("TARGET_ROWS")) TARGET_ROWS <- min(400000, 0.8 * headroom)  # 20% margin
+cat("Budget limit", budget$max_usage_limit, "| used", budget$total_usage,
+    "| target rows", TARGET_ROWS, "\n")
+
+pool <- classified |>
+  filter(decision == "keep") |>
+  group_by(family) |> arrange(wiki_rank, .by_group = TRUE) |>
+  mutate(turn = row_number()) |> ungroup() |>
+  arrange(turn, wiki_rank)
+
+est_file <- file.path(OUT_DIR, "estimates.rds")
+est <- if (file.exists(est_file)) readRDS(est_file) else
+  tibble(page_id = character(), phase = character(), est = numeric())
+page_size <- function(pid) {
+  e <- filter(est, page_id == pid)
+  if (nrow(e) == 0) {
+    e <- tibble(page_id = pid, phase = PHASE_WIN$phase,
+                est = pmap_dbl(PHASE_WIN, \(phase, start, end) estimate_one(pid, start, end)))
+    est <<- bind_rows(est, e)
+  }
+  list(rows = sum(e$est, na.rm = TRUE), zero_phase = any(e$est == 0, na.rm = TRUE))
+}
+sel <- character(); total <- 0; n_zero <- 0; n_est <- 0
+for (k in seq_len(nrow(pool))) {
+  sz <- page_size(pool$id[k]); n_est <- n_est + 1
+  if (sz$zero_phase) { n_zero <- n_zero + 1; next }
+  if (total + sz$rows > TARGET_ROWS) break
+  sel <- c(sel, pool$id[k]); total <- total + sz$rows
+  if (n_est %% 20 == 0) { saveRDS(est, est_file)
+    cat("  estimated", n_est, "| selected", length(sel), "| rows", total, "\n"); flush.console() }
+}
+saveRDS(est, est_file)
+final <- pool |> filter(id %in% sel) |>
+  left_join(est |> group_by(page_id) |> summarise(rows = sum(est, na.rm = TRUE)),
+            by = c("id" = "page_id"))
+cat("Keep pool", nrow(pool), "| estimated", n_est, "| skipped (0 posts in a phase)", n_zero,
+    "| final list:", nrow(final), "Pages,", total, "estimated rows\n")
+print(count(final, family))
+write_csv(count(final, family), file.path(OUT_DIR, "final_families.csv"))
+
+# =============================================================================
+# Step 5: audit, the only hand coding. AUDIT_N Pages drawn at random from the
+# final list, each with its five most-viewed T0 posts (a surface_ids search,
+# no keyword). Two coders mark each Page "ok" or "political" in audit.csv
+# (inside the SRE). On rerun: the share flagged and Cohen's kappa are
+# reported, and Pages both coders flag are removed from FINAL_IDS.
+# =============================================================================
+AUDIT_N <- 50L
+T0_START <- as.POSIXct(paste(PHASES$start[1], "00:00:00"), tz = "UTC")
+T0_END   <- as.POSIXct(paste(PHASES$end[1], "23:59:59"), tz = "UTC")
+audit_file <- file.path(OUT_DIR, "audit.csv")
+if (!file.exists(audit_file)) {
+  set.seed(20261214)
+  aud <- final |> slice_sample(n = min(AUDIT_N, nrow(final)))
+  text_file <- file.path(OUT_DIR, "audit_posts.rds")
+  audit_posts <- if (file.exists(text_file)) readRDS(text_file) else tibble(surface_id = character())
+  todo <- setdiff(aud$id, audit_posts$surface_id)
+  if (length(todo)) {
+    new <- map(todo, \(pid) {
+      d <- safe_get_data(mcl_get("facebook/posts/preview",
+             list("surface_ids" = list(pid), "since" = epoch(T0_START), "until" = epoch(T0_END),
+                  "sort" = "most_to_least_views", "fields" = "id,text,statistics{views}",
+                  "limit" = 5L)))
+      if (is.null(d)) tibble(surface_id = pid) else mutate(d, surface_id = pid)
+    }) |> list_rbind()
+    audit_posts <- bind_rows(audit_posts, new); saveRDS(audit_posts, text_file)
+  }
+  aud |> transmute(id, name, family, categories, wiki_rank, political_ads,
+                   coder1 = NA_character_, coder2 = NA_character_) |>
+    write_csv(audit_file, na = "")
+  cat("\nWrote", audit_file, "-", nrow(aud), "Pages to audit (posts in audit_posts.rds).",
+      "Mark coder1 and coder2 'ok' or 'political', then rerun.\n")
 }
 
 kappa2 <- function(a, b) {                        # Cohen's kappa, two coders
@@ -323,73 +408,17 @@ kappa2 <- function(a, b) {                        # Cohen's kappa, two coders
   pe <- sum(rowSums(tab) * colSums(tab)) / n^2
   (po - pe) / (1 - pe)
 }
+audit <- read_csv(audit_file, col_types = cols(.default = col_character())) |>
+  filter(!is.na(coder1), !is.na(coder2))
+if (nrow(audit)) {
+  cat("Audit:", nrow(audit), "Pages | flagged political by either coder",
+      round(mean(audit$coder1 == "political" | audit$coder2 == "political"), 3),
+      "| by both", round(mean(audit$coder1 == "political" & audit$coder2 == "political"), 3),
+      "| agreement", round(mean(audit$coder1 == audit$coder2), 3),
+      "| Cohen's kappa", round(kappa2(audit$coder1, audit$coder2), 3), "\n")
+  flagged <- audit$id[audit$coder1 == "political" & audit$coder2 == "political"]
+  final <- filter(final, !id %in% flagged)
+} else cat("Audit not filled yet: FINAL_IDS below is before the audit.\n")
 
-# =============================================================================
-# Step 5: sizing and the final list. Runs only once coding.csv is filled.
-# Estimates are coarse and not additive at small counts (mcl-api skill,
-# verified 2026-10-14), so they size the collection and pre-screen obviously
-# dead Pages; the paper's activity filter itself is applied to the collected
-# posts, as for the politicians.
-# =============================================================================
-coding <- read_csv(coding_file, col_types = cols(.default = col_character()))
-if (all(is.na(coding$coder1)) || all(is.na(coding$coder2))) {
-  cat("\ncoding.csv not filled yet: stopping before step 5.\n")
-} else {
-  coded <- filter(coding, !is.na(coder1), !is.na(coder2))
-  cat("Coded:", nrow(coded), "Pages; agreement", round(mean(coded$coder1 == coded$coder2), 3),
-      "; Cohen's kappa", round(kappa2(coded$coder1, coded$coder2), 3), "\n")
-  final_pool <- filter(coded, coder1 == "keep", coder2 == "keep") |>
-    mutate(wiki_rank = as.integer(wiki_rank))
-
-  YEARS <- tibble(year = 2021:2025) |>
-    mutate(start = pmax(as.POSIXct(paste0(year, "-01-01"), tz = "UTC"), WINDOW_START),
-           end   = pmin(as.POSIXct(paste0(year, "-12-31 23:59:59"), tz = "UTC"), WINDOW_END))
-  PHASE_WIN <- PHASES |>
-    transmute(phase, start = as.POSIXct(paste(start, "00:00:00"), tz = "UTC"),
-              end = as.POSIXct(paste(end, "23:59:59"), tz = "UTC"))
-  estimate_one <- function(pid, start, end) {
-    e <- mcl_get("facebook/posts/estimate",
-                 list("surface_ids" = list(pid), "since" = epoch(start), "until" = epoch(end)))
-    tibble(est = as.numeric(e$estimated_results %||% NA),
-           complete = isTRUE(e$expected_complete))
-  }
-  est_file <- file.path(OUT_DIR, "estimates.rds")
-  est <- if (file.exists(est_file)) readRDS(est_file) else tibble(page_id = character())
-  todo <- setdiff(final_pool$id, est$page_id)
-  if (length(todo)) {
-    new <- map(todo, \(pid) bind_rows(
-      pmap(YEARS, \(year, start, end) mutate(estimate_one(pid, start, end), unit = paste0("Y", year))),
-      pmap(PHASE_WIN, \(phase, start, end) mutate(estimate_one(pid, start, end), unit = phase))
-    ) |> mutate(page_id = pid)) |> list_rbind()
-    est <- bind_rows(est, new); saveRDS(est, est_file)
-  }
-
-  sizing <- est |>
-    group_by(page_id) |>
-    summarise(rows = sum(est[startsWith(unit, "Y")], na.rm = TRUE),
-              max_year = max(est[startsWith(unit, "Y")], na.rm = TRUE),
-              zero_phase = any(est[unit %in% PHASES$phase] == 0, na.rm = TRUE),
-              .groups = "drop") |>
-    left_join(select(final_pool, id, name, family, wiki_rank), by = c("page_id" = "id"))
-  cat(sum(sizing$zero_phase), "Pages estimate 0 posts in some phase (likely inactive);",
-      "they are kept out of the list\n")
-
-  budget <- read_budget()
-  headroom <- budget$max_usage_limit - budget$total_usage
-  TARGET_ROWS <- min(400000, 0.8 * headroom)     # 20% margin: estimates can run high
-  # Round-robin across families, highest 2020 pageviews first, up to the target.
-  final <- sizing |>
-    filter(!zero_phase) |>
-    group_by(family) |> arrange(wiki_rank, .by_group = TRUE) |>
-    mutate(turn = row_number()) |> ungroup() |>
-    arrange(turn, wiki_rank) |>
-    mutate(cum_rows = cumsum(rows)) |>
-    filter(cum_rows <= TARGET_ROWS)
-  cat("Headroom", headroom, "| target", TARGET_ROWS, "| final list:", nrow(final),
-      "Pages,", sum(final$rows), "estimated rows\n")
-  print(count(final, family))
-  if (any(final$max_year > 90000)) cat("Some Page-years exceed 90,000: collect_v2.R splits them\n")
-  write_csv(count(final, family), file.path(OUT_DIR, "final_families.csv"))
-  # Paste this into collect_v2.R (or a notebook cell, which survives the wipe):
-  cat("\nFINAL_IDS <- c(", paste0('"', final$page_id, '"', collapse = ",\n  "), ")\n")
-}
+# Paste this into collect_v2.R (or a notebook cell, which survives the wipe):
+cat("\nFINAL_IDS <- c(", paste0('"', final$id, '"', collapse = ",\n  "), ")\n")
