@@ -8,29 +8,45 @@ MOCK_CAT_SHAPE <- if (length(args)) args[1] else "strings"
 Sys.sleep <- function(time) invisible(NULL)            # no real waiting offline
 REPO <- getwd()
 OUT_ROOT <- file.path(tempdir(), "comparison_pages")
-COUNTRY <- "IT"
+COUNTRY <- "BR"
 ok <- function(cond, what) { cat(if (cond) "PASS" else "FAIL", "-", what, "\n"); if (!cond) quit(status = 1) }
 
 source(file.path(REPO, "mock", "mock_mcl.R"))
 
+# Inputs normally pasted into a notebook cell: the API list ID and the ranking
+# (mixed case on purpose: the match must ignore case). Some usernames are absent.
+LIST_ID <- "2026-12-14-mock"
+RANK_USERNAMES <- toupper(paste0("MockPage", rev(seq_len(70))))
+
+# ---- The keyword rule: a q-less country search must fail with 3790086 -----------
+res <- tryCatch(client$get(path = "facebook/posts/preview",
+                           params = list("surface_countries" = list("BR"))), error = conditionMessage)
+ok(is.character(res) && grepl("3790086", res), "mock refuses a posts search without q/link/post_ids/surface_ids")
+
 # ---- Discovery, first pass: stops after writing coding.csv --------------------
 source(file.path(REPO, "comparison_pages_v2.R"))
 ok(!any(grepl("^POST", mock$log)), "discovery made no POST call")
-ok(all(grepl("^[0-9]{16,17}$", top_posts$surface.id)), "every surface.id is a 16-17 digit string")
-ok(all(top_posts$surface.id %in% mock$pages$id), "no surface.id was mangled (all match the true IDs)")
+ok(is.character(producers$id) && all(grepl("^[0-9]{16,17}$", producers$id)), "producer ids are 16-17 digit strings")
+ok(all(page_ids %in% mock$pages$id), "no producer id was mangled (all match the true IDs)")
+ok(!any(page_ids %in% mock$profiles$id), "profiles are excluded from the Page frame")
 ok(is.character(classified$id), "page IDs are character after classification")
 ok(all(c("keep", "screen", "drop") %in% classified$decision), "all three decisions occur")
 ok(any(classified$n_cats == 0) && all(classified$decision[classified$n_cats == 0] == "screen"), "pages with no category go to the screen")
 ok(all(classified$decision[grepl("Politician|News", classified$categories)] == "drop"), "political and news pages are dropped")
 ok(length(not_returned) >= 1, "pages missing from the lookup are reported, not silently lost")
+ok(!is.unsorted(classified$wiki_rank), "Pages are ordered by the 2020 pageview rank")
+ok(classified$wiki_rank[classified$name == "Mock page 70"] == 1L, "ranking matches usernames regardless of case")
+ok(all(classified$wiki_rank[classified$name %in% paste("Mock page", c(13, 26, 75))] == 71L),
+   "Pages without a matching username are ranked last")
+ok(all(screen_posts$surface_id %in% to_screen$id) && nrow(to_screen) <= SCREEN_MAX, "screen posts come only from the screened Pages")
 calls_first <- length(mock$log)
 
-# ---- Rerun: everything cached, no new preview calls for steps 2 and 4 ---------
+# ---- Rerun: everything cached, no new calls for steps 1-4 ------------------------
 source(file.path(REPO, "comparison_pages_v2.R"))
 new_calls <- tail(mock$log, length(mock$log) - calls_first)
-ok(sum(new_calls == "GET facebook/posts/preview") == 0, "rerun of steps 0-6 makes no new preview calls")
+ok(!any(grepl("preview|lists/producers", new_calls)), "rerun of steps 1-4 makes no new list or preview calls")
 
-# ---- Coders fill the sheet (simulated), rerun for step 7 ----------------------
+# ---- Coders fill the sheet (simulated), rerun for step 5 ----------------------
 cf <- file.path(OUT_ROOT, COUNTRY, "coding.csv")
 cod <- readr::read_csv(cf, col_types = readr::cols(.default = "c"))
 cod$family <- ifelse(grepl("Sport|Athlete", cod$categories), "sport",
@@ -40,9 +56,9 @@ cod$coder1 <- ifelse(cod$reason == "all categories non-political", "keep", "drop
 cod$coder2 <- cod$coder1; cod$coder2[2] <- setdiff(c("keep", "drop"), cod$coder1[2])
 readr::write_csv(cod, cf, na = "")
 source(file.path(REPO, "comparison_pages_v2.R"))
-ok(exists("final") && nrow(final) > 0, "step 7 produced a final list")
+ok(exists("final") && nrow(final) > 0, "step 5 produced a final list")
 ok(sum(final$rows) <= TARGET_ROWS, "final list fits the row target")
-ok(!any(grepl("^POST", mock$log)), "step 7 made no POST call")
+ok(!any(grepl("^POST", mock$log)), "step 5 made no POST call")
 
 # ---- Collection ---------------------------------------------------------------
 FINAL_IDS <- head(final$page_id, 6)
@@ -67,7 +83,7 @@ ok(sum(mock$log == "POST facebook/posts/job") == n_post, "rerun of collect_v2.R 
 # ---- Missing field stops the run before any submission ------------------------
 mock_post_json_orig <- mock_post_json
 mock_post_json <- function(...) sub('"views":[0-9]+,', "", mock_post_json_orig(...))
-unlink(file.path(OUT_ROOT, "IT", "collection"), recursive = TRUE)
+unlink(file.path(OUT_ROOT, "BR", "collection"), recursive = TRUE)
 before <- sum(mock$log == "POST facebook/posts/job")
 res <- tryCatch({ eval(parse(text = src)); "ran" }, error = function(e) conditionMessage(e))
 ok(grepl("statistics.views", res) && sum(mock$log == "POST facebook/posts/job") == before,

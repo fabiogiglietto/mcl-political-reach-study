@@ -1,5 +1,5 @@
 # =============================================================================
-# Non-political comparison Pages, collection (step 8 of plan_v2.md)
+# Non-political comparison Pages, collection (step 6 of plan_v2.md)
 # R3.9, "When Platforms Demote Politics", Media and Communication 13549
 #
 # Runs inside Meta's SRE (R kernel, reticulate, MCL API v6.0). SPENDS QUERY
@@ -26,7 +26,7 @@
 if (!exists("COUNTRY")) COUNTRY <- "BR"
 if (!exists("OUT_ROOT")) OUT_ROOT <- "comparison_pages"
 
-# Paste the list printed by comparison_pages_v2.R, step 7. IDs are character.
+# Paste the list printed by comparison_pages_v2.R, step 5. IDs are character.
 if (!exists("FINAL_IDS")) FINAL_IDS <- c(
   # "1234567890123456",
 )

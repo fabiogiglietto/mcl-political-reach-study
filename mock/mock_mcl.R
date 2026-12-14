@@ -8,7 +8,10 @@
 # IDs on both sides of 2^53 (the hazard mcl_quote_ids() exists for),
 # `estimated_results` / `expected_complete` on estimates, `queries.*` on
 # budgets, `$jobs` on async/jobs, and a job object with get_status() and
-# write_data_to_file(). Nothing here is evidence about MCL's behaviour: it only
+# write_data_to_file(), and `lists/producers/{id}` with a `producers` table.
+# The keyword rule observed live on 2026-12-14 is imitated: posts/preview
+# without q, link, post_ids or surface_ids, and pages/preview without q or
+# page_ids, fail with subcode 3790086. Nothing here is evidence about MCL's behaviour: it only
 # exercises our code paths. Values are invented.
 #
 # Options (set before sourcing):
@@ -49,7 +52,24 @@ local({
   mock$pages$political_ads <- seq_len(n_pages) %% 17 == 0
   mock$pages$posts_per_day <- round(runif(n_pages, 0.5, 12), 1)
   mock$pages$dead_after <- ifelse(seq_len(n_pages) %% 9 == 0, 2022, 9999)  # some pages stop
+  # usernames; a few Pages have none (imported by numeric URL in real lists)
+  mock$pages$username <- ifelse(seq_len(n_pages) %% 13 == 0, NA, paste0("MockPage", seq_len(n_pages)))
+  mock$profiles <- data.frame(id = paste0("10000900", sprintf("%08d", 1:3)),
+                              name = paste("Mock profile", 1:3), stringsAsFactors = FALSE)
 })
+
+missing_required <- function(params) stop(
+  '{"title":"Missing required parameters","error_subcode":3790086,"status":400}', call. = FALSE)
+
+# lists/producers/{id}: ids written unquoted, as the ID hazard allows.
+mock_producer_list <- function(list_id) {
+  recs <- c(sprintf('{"id":%s,"name":%s,"type":"page"}', mock$pages$id,
+                    vapply(mock$pages$name, json_str, "")),
+            sprintf('{"id":%s,"name":%s,"type":"profile"}', mock$profiles$id,
+                    vapply(mock$profiles$name, json_str, "")))
+  sprintf('{"id":"%s","name":"Mock list","platform":"facebook","producers":[%s]}',
+          list_id, paste(recs, collapse = ","))
+}
 
 json_str <- function(x) jsonlite::toJSON(x, auto_unbox = TRUE)
 
@@ -74,10 +94,11 @@ mock_page_json <- function(p) {
   } else json_str(I(cats))
   about <- if (as.integer(substr(p$id, 16, 16)) %% 3 == 0) "" else
     sprintf(',"about":%s', json_str(paste("About", p$name)))
-  sprintf(paste0('{"id":%s,"name":%s,"page_categories":%s,"follower_count":%d%s,',
+  user <- if (is.na(p$username)) "" else sprintf(',"username":%s', json_str(p$username))
+  sprintf(paste0('{"id":%s,"name":%s%s,"page_categories":%s,"follower_count":%d%s,',
                  '"verification_status":"not_verified",',
                  '"page_transparency":{"has_run_political_ads":%s}}'),
-          p$id, json_str(p$name), cat_json, as.integer(p$weight * 1e6), about,
+          p$id, json_str(p$name), user, cat_json, as.integer(p$weight * 1e6), about,
           tolower(as.character(p$political_ads)))
 }
 
@@ -89,6 +110,7 @@ param_epoch <- function(x, end = FALSE) {
 }
 
 mock_posts_preview <- function(params) {
+  if (!any(c("q", "link", "post_ids", "surface_ids") %in% names(params))) missing_required()
   since <- param_epoch(params$since) %||% 0
   until <- param_epoch(params$until, end = TRUE) %||% (since + 86399)
   limit <- params$limit %||% 10L
@@ -119,6 +141,7 @@ mock_posts_preview <- function(params) {
 }
 
 mock_pages_preview <- function(params) {
+  if (!any(c("q", "page_ids") %in% names(params))) missing_required()
   if (!is.null(params$page_ids)) {
     ids <- unlist(params$page_ids)
     stopifnot("page_ids max 250" = length(ids) <= 250)
@@ -158,6 +181,7 @@ client <- list(
   set_default_version = function(v) invisible(NULL),
   get = function(path, params = NULL) {
     mock$log <- c(mock$log, paste("GET", path))
+    if (startsWith(path, "lists/producers/")) return(list(text = mock_producer_list(sub(".*/", "", path))))
     txt <- switch(path,
       "facebook/posts/preview"    = mock_posts_preview(params),
       "facebook/pages/preview"    = mock_pages_preview(params),

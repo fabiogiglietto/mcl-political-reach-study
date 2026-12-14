@@ -175,6 +175,14 @@ build_country <- function(code, qid, wiki) {
   imp <- cand |> filter(eligible) |> distinct(url, .keep_all = TRUE) |> slice_head(n = IMPORT_MAX)
   write_csv(tibble(`Producer URL` = imp$url),
             file.path(OUT_DIR, sprintf("producer_import_%s.csv", code)))
+  # The ranking as R code, to paste into a notebook cell in the SRE (public
+  # Wikidata usernames only; comparison_pages_v2.R step 3 ranks Pages by it).
+  writeLines(c(sprintf("# %s: %d usernames ranked by 2020 %s.wikipedia pageviews (frame_wikidata.R, %s)",
+                       code, nrow(imp), wiki, format(Sys.Date())),
+               "RANK_USERNAMES <- c(",
+               paste0('  "', imp$fb, '"', c(rep(",", nrow(imp) - 1), "")),
+               ")"),
+             file.path(OUT_DIR, sprintf("rank_%s.R", code)))
   tibble(country = code, items = n_distinct(cand$qid), usernames = nrow(cand),
          people = sum(cand$source == "person"), with_article = sum(!is.na(cand$title)),
          with_pageviews = sum(!is.na(cand$pageviews_2020)),

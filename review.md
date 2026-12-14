@@ -85,3 +85,31 @@ v2 has these checks on the mock (`Rscript mock/run_mock.R strings|objects`), and
 - **N3.** Italy: keep the pilot to the smoke test and fixing the category lists on Monday, as v1 already proposes. Do not hand-screen Italian Pages.
 - **N4.** The views threshold: the dictionary withholds counts with "fewer than 100" views, while the paper imputes "100 or fewer". Exactly 100 is ambiguous; harmless, but say "withheld below about 100".
 - **N5.** Meta's docs moved to `…/documentation/meta-content-library/`: update the paper's links.
+
+## Addendum: after the SRE smoke test (14 December 2026)
+
+The smoke test ran in the SRE on Italy, with no jobs and no budget spent. It settled both open claims:
+
+- **Previews and estimates are free.** `total_usage` did not change.
+- **A search with no `q` does not run.** `facebook/posts/preview` needs one of `q`, `link`, `post_ids` or `surface_ids`. `facebook/pages/preview` needs `q` or `page_ids`, even with `categories` and `admin_countries`. Both fail with 3790086. The UI also refuses a keyword-free search, so an API search ID cannot carry one.
+
+So v1's frame (top posts on 40 random days) and v2's cross-check frame (category search) are both out of reach. v2 now builds the frame outside MCL and brings it in as a producer list. The rest of `plan_v2.md` was revised to match. What this changes in the review:
+
+- **S2 (regression to the mean).** Mostly resolved.
+  - Selection is now on 2020 Wikipedia pageviews, which are not Facebook's outcome, so the split-sample exclusion of the 40 selection days is gone.
+  - Robustness (v) drops the Pages with the highest 2020 pageviews.
+  - The two-frame overlap is no longer reported.
+- **S3 (survivorship).** Sharper, not weaker.
+  - The frame requires a Page that MCL still serves in 2026, under a username Wikidata still records.
+  - 129 of 1,000 Italian and 169 of 1,000 Brazilian URLs did not match.
+  - The fixes already listed stand, and the unmatched counts go in the flow diagram.
+- **New, notability.** The frame is large, notable Pages. That is closer to prominent politicians than to the long tail; state it as the comparison's scope.
+- **S1.**
+  - `page_transparency.has_run_political_ads` is served, so routing those Pages to the screen works as planned.
+  - The `categories` filter takes the label as returned; UPPER_SNAKE fails with 3790009.
+- **C2 and C3.** `page_categories` comes back as plain strings; `cat_labels()` still handles objects. The mock now:
+  - imitates the keyword rule and `lists/producers/{id}`;
+  - checks that profiles are excluded and that the username ranking ignores case and puts unmatched Pages last.
+
+  All checks pass for both category shapes.
+- **Timeline.** Unchanged. Monday's work is done: the smoke test, the frame, the lists and the API list IDs.
