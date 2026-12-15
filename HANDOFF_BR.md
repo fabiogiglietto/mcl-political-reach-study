@@ -1,6 +1,6 @@
 # Comparison Pages for Brazil: handoff
 
-The procedure for reviewer request R3.9 (Media and Communication 13549, "When Platforms Demote Politics") was designed and first run on Italy on 14–15 December 2026. This file is everything needed to run it for Brazil. Full rationale: `plan_v2.md`. Branch: `feat/comparison-pages-v2`.
+The procedure for reviewer request R3.9 (Media and Communication 13549, "When Platforms Demote Politics") was designed and first run on Italy on 14–15 December 2026. This file describes where Brazil stands and what is left to do. Full rationale: `plan_v2.md`. Branch: `feat/comparison-pages-v2`.
 
 ## What the procedure does
 
@@ -27,44 +27,59 @@ Italian collection (14–15 December): 10 packed jobs in LIVE mode, 339,044 post
 
 Italian results, gap test at Meta's dates on own posts: initial tests −28%, European expansion −40%, reversal +119% (all p < .001); the July 2022 global step (−23%, p = .15) is not robust; the April 2023 drop hit all Pages alike. Imputing views does not change this. Details: `plan_v2.md`, "Correction and robustness" and "Imputation".
 
-## Before you start
+## Status for Brazil (15 December)
 
-- **Same MCL account or not?** The API list ID and the query budget belong to an account. If you work from a **different** account, import `data/frame/producer_import_BR.csv` yourself in the Content Library UI (Producer lists → Add → Import from CSV), then *View* → the arrow next to *Share* → **Create API list ID**, and use your ID as `LIST_ID`.
-- **Budget.** Read it in the SRE (`budgets`, or the UI's Account details). The default is 500,000 rows per rolling 7 days. Meta raised Fabio's account to 1,000,000 on 15 December (ticket PPX-2139); an account at the default still fits one country's collection (about 400,000 rows). The script targets min(400,000, 80% of headroom) unless you set `TARGET_ROWS`.
-- **Snapshot cap.** If the account already holds 100 SNAPSHOT jobs (error 3790172), set `JOB_MODE <- "LIVE"` in cell 1. LIVE jobs cost the same budget, are not shareable and are deleted after 30 days, so download them at once (the script does).
-- **Phases.** `PHASE_CUTS$BR` in `collect_v2.R` holds the paper's Brazilian phase dates. Check them against the manuscript before collecting.
-- **Rules that are not optional.** Post-level data never leaves the SRE: only counts, tables and figures, exported as images. The SRE deletes every file except notebooks on the 1st of the month, so keep the inputs and `FINAL_IDS` in notebook cells, and download every job in the month you submit it. Deleting a job does not refund its budget.
+Discovery and collection are **done**, run by Fabio's account, so your budgets are untouched. What is left for you is the audit, then the analysis.
 
-## Steps in the SRE
+| | Brazil |
+| --- | --- |
+| Kept after the classification | 611 Pages (music 242, sport 139, entertainment 124, brand 94, culture 12) |
+| **Selected** | **66** (brand, entertainment, music and sport 14 each; culture 10) |
+| Collection | 10 LIVE jobs, **314,306 posts**, 260 weeks; 1 of 66 Pages fails the activity filter |
 
-Open a new R notebook and add these cells.
+Order changed from Italy: the posts were collected **before** the audit, for all 66 Pages. Pages the audit removes are dropped at analysis.
 
-**Cell 1, inputs.**
+Everything is in the team's shared folder, `~/shared/brpol/r39_comparison/`:
 
-```r
-COUNTRY <- "BR"
-LIST_ID <- "2026-12-14-ghue"   # or your own API list ID
-# then paste the whole content of data/frame/rank_BR.R here:
-# RANK_USERNAMES <- c(...)  and  RANK_FAMILY <- c(...)
-```
+| Path | What |
+| --- | --- |
+| `BR/comparison_posts_BR.rds` | The 314,306 posts (41 MB) |
+| `BR/comparison_weekly_BR.rds` | Weekly series, as in the paper, with own-post columns |
+| `BR/audit.csv`, `BR/audit_posts.rds` | The 50 random Pages for the audit and their five most-viewed T0 posts |
+| `BR/jobs_ledger.csv`, `BR/estimates.rds`, `BR/pages.rds`, ... | Job ids and discovery outputs |
+| `r39_comparison_BR_discovery_and_collection.ipynb` | The notebook that produced all of the above |
+| `r39_audit_coder1_BR.ipynb`, `r39_audit_coder2_BR.ipynb` | The coding tool, one notebook per coder |
 
-**Cell 2, discovery.** Paste the whole of `comparison_pages_v2.R` and run it. It takes under an hour (about 1 call a second: Page lookups, then 4 estimates per Page until the target, then 50 previews). Read only the aggregate printouts: list counts, Pages not returned, unmatched, the category table, the classification table, the budget line and the selection by family. It writes `comparison_pages/BR/audit.csv`.
+The shared folder survived the monthly wipe on Fabio's account, but it is a small (5 GB) volume used by the whole team: do not write large files there.
 
-**Audit.** Open `comparison_pages/BR/audit.csv` in the SRE. For each of the 50 Pages, read the five posts in `audit_posts.rds` (`readRDS(...) |> dplyr::filter(surface_id == "<id>")`) and enter `ok` or `political` in `coder1`; the second coder fills `coder2` independently. "Political" means the Page regularly carries political or social-issue content (parties, elections, government, policy, activism). Save, rerun cell 2: it prints agreement, kappa and the share flagged, and a final `FINAL_IDS <- c(...)`. If either coder flags more than about 10%, stop and tell the team before collecting.
+## The audit (the only coding)
 
-**Cell 3, `FINAL_IDS`.** Paste the printed `FINAL_IDS <- c(...)` into its own cell and run it.
+Coder 1 opens `r39_audit_coder1_BR.ipynb`, coder 2 `r39_audit_coder2_BR.ipynb`. Each notebook explains itself:
 
-**Cell 4, imputation functions.** `scripts/utils.R` is not in the SRE. Paste `calculate_imputation_params()` and `impute_views()` from it (only those two functions, verbatim) into a cell and run it. `collect_v2.R` stops at step F without them, because reshares lack views about 90% of the time and the unimputed series is not comparable with the politicians' imputed one.
+1. Run the first code cell. A coding tool appears below it: one Page at a time, its name, categories and five most-viewed posts from before the policy period.
+2. Click **Not political** or **Political**, and add a note when unsure. "Political" means the Page regularly carries political or social-issue content (parties, elections, government, policy, activism); judge the Page as a whole. Each click is saved at once to `BR/audit_coder1.csv` or `BR/audit_coder2.csv`, and the badge at the top turns green.
+3. You can stop and come back: rerun the cell and it resumes at the first uncoded Page.
+4. Code independently. The tool does not show the other coder's choices; do not compare before both are done.
+5. When **both** are done, either of you runs the last cell, `audit_results(...)`. It writes both codes into `BR/audit.csv` and prints the shares flagged, agreement and Cohen's kappa.
 
-**Cell 5, collection.** Read `collect_v2.R` in full first. Then paste and run it. It stops before submitting anything if the paper's fields do not come back or the budget does not fit. Submissions go at 1 a minute; downloads follow. It writes `comparison_pages/BR/comparison_posts_BR.rds` and `comparison_weekly_BR.rds` (weighted by posts with views, with own-post means).
+Then: Pages that **both** coders flag are removed. If **either** coder flags more than about 10%, stop and tell the team: the selection rules get tightened before the analysis.
 
-**Cell 6, analysis.** Set `COUNTRY <- "BR"`, `WEEKLY_FILE` (the paper's Brazilian `weekly_aggregation_*.rds`) and `COMP_FILE` (the comparison weekly file), then paste `its_meta_dates.R`. Part 3 also needs the politicians' `cleaned_posts_*.rds` in the same folder as `WEEKLY_FILE`, with `views_imputed`, `post_owner.id` and `surface.id`; it is skipped if missing. Report the own-posts gap as the main result. The script uses `strucchange` (install it from the SRE's CRAN mirror if needed).
+Leave the notebooks without outputs when you close them (Edit → Clear Outputs of All Cells, then save), so post text is not stored in the shared files.
 
-## A prompt for Claude Code
+## The analysis
 
-If you use Claude Code with the `mcl-agent` and `mcl-api` skills and a browser connected to the SRE:
+In a new R notebook: set `COUNTRY <- "BR"`, `WEEKLY_FILE` (the paper's Brazilian `weekly_aggregation_*.rds`) and `COMP_FILE <- "~/shared/brpol/r39_comparison/BR/comparison_weekly_BR.rds"`, then paste `its_meta_dates.R`. Part 3 also needs the politicians' `cleaned_posts_*.rds` in the same folder as `WEEKLY_FILE`, with `views_imputed`, `post_owner.id` and `surface.id`; it is skipped if missing. Report the own-posts gap as the main result. The script uses `strucchange` (install it from the SRE's CRAN mirror if needed). Check `PHASE_CUTS$BR` in `collect_v2.R` against the manuscript's Brazilian phase dates.
 
-> I am running the R3.9 comparison-Pages procedure for Brazil from the repository `mcl-political-reach-study`, branch `feat/comparison-pages-v2`. Read `HANDOFF_BR.md` and `plan_v2.md` first. I am logged into the Meta SRE in Chrome with an R notebook open. Paste three cells with the stage-and-paste method: `COUNTRY <- "BR"` with `LIST_ID <- "2026-12-14-ghue"`; the content of `data/frame/rank_BR.R`; then `comparison_pages_v2.R`. Run them and report only aggregates (counts and tables, never Page names or post text). Do not run `collect_v2.R` and do not submit any job until I say so; before it, paste the two imputation functions from `scripts/utils.R`. Do not screenshot anything that shows Meta data.
+If the audit removes Pages, the weekly file has to be rebuilt from `comparison_posts_BR.rds` without them (step F of `collect_v2.R`, no budget). Ask Fabio before the analysis.
+
+Rules that are not optional: post-level data never leaves the SRE, only counts, tables and figures exported as images. The SRE deletes every non-notebook file in home on the 1st of the month.
+
+## How discovery and collection were run (for the record)
+
+1. Cell 1: `COUNTRY <- "BR"`, `LIST_ID <- "2026-12-14-ghue"`, `OUT_ROOT <- "/home/jovyan/shared/brpol/r39_comparison"`, then the content of `data/frame/rank_BR.R`.
+2. Cell 2: `comparison_pages_v2.R` (discovery; under an hour, about 1,000 rows for the audit previews). Budget line before it: limit 1,000,000, used 346,000, target 400,000 rows.
+3. Cell 3: `FINAL_IDS <- final$id` (all 66 selected Pages, before the audit); `COLLECT_DIR <- "/home/jovyan/r39_work/BR/collection"` so the raw job files stay off the shared volume; `JOB_MODE <- "LIVE"` (the account holds 100 snapshots); the two imputation functions from `scripts/utils.R`; then `collect_v2.R`. Estimated 374,200 rows in 10 jobs.
+4. The two outputs and the job ledger were copied into `BR/` in the shared folder.
 
 ## Files
 
@@ -74,6 +89,7 @@ If you use Claude Code with the `mcl-agent` and `mcl-api` skills and a browser c
 | `data/frame/producer_import_BR.csv` | The 1,000 URLs imported as the producer list |
 | `data/frame/rank_BR.R` | `RANK_USERNAMES` and `RANK_FAMILY` for cell 1 |
 | `comparison_pages_v2.R` | Steps 1–5, about 1,000 rows |
+| `audit_tool.R` | The coding tool embedded in the coder notebooks, and `audit_results()` |
 | `collect_v2.R` | Collection, imputation and weekly series; spends budget |
 | `its_meta_dates.R` | Analysis: Meta's dates on politicians, the gap, and own posts only; no budget |
 | `scripts/utils.R` | The paper's imputation; copy its two functions into the SRE |
