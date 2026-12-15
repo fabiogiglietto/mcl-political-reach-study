@@ -20,9 +20,11 @@
 #         cancel; a step in g is specific to politics.
 #     2b. Bai-Perron on g, same settings as 1c.
 #   Part 3, robustness: 2a on own posts only (reshares excluded in both groups).
+#   Part 4, sensitivity: the same steps at the paper's breakpoints (T1-T3).
 #
 # Inputs set in an earlier cell (defaults below): COUNTRY, WEEKLY_FILE,
-# COMP_FILE.
+# COMP_FILE, and optionally POL_GROUP (the politicians' main_list value;
+# default MPs_Reelected, else MPs).
 # =============================================================================
 
 suppressMessages({library(dplyr); library(strucchange)})
@@ -108,10 +110,24 @@ show_bp <- function(lbl, o, dates) {
 
 # --- Part 1: politicians ------------------------------------------------------
 wk <- readRDS(WEEKLY_FILE)
-grp <- if ("MPs_Reelected" %in% wk$main_list) "MPs_Reelected" else "MPs"
+cat("WEEKLY_FILE columns:", paste(names(wk), collapse = ", "), "\n")
+# The group column is main_list (Italy) or sub_list (Brazil); a file with neither must be one group.
+GROUP_COL <- intersect(c("main_list", "sub_list"), names(wk))[1]
+if (is.na(GROUP_COL)) {
+  if (anyDuplicated(as.Date(wk$week))) stop("WEEKLY_FILE has no main_list or sub_list column but several rows per week")
+  wk$main_list <- "all"; GROUP_COL <- "main_list"
+} else wk$main_list <- as.character(wk[[GROUP_COL]])
+grps <- sort(unique(wk$main_list))
+cat("groups (", GROUP_COL, "):", paste0('"', grps, '"', collapse = ", "), "\n")
+reel <- grep("re-?ele(c)?t|reeleit", grps, ignore.case = TRUE, value = TRUE)
+grp <- if (exists("POL_GROUP")) POL_GROUP else if (length(grps) == 1) grps else if (length(reel) == 1) reel else "MPs"
+if (!grp %in% grps) stop("set POL_GROUP in the settings cell to one of: ", paste0('"', grps, '"', collapse = ", "),
+                         " (the paper's discovery group, the re-elected legislators)")
 d <- wk |> filter(main_list == grp) |> arrange(week)
+if (anyDuplicated(as.Date(d$week))) stop("group ", grp, " has several rows per week in WEEKLY_FILE")
 dates <- META[[COUNTRY]]; el <- ELECTIONS[[COUNTRY]]$main
 METRICS <- intersect(c("avg_views", "avg_reactions", "avg_shares", "avg_comments"), names(d))
+stopifnot("WEEKLY_FILE has none of avg_views, avg_reactions, avg_shares, avg_comments" = length(METRICS) > 0)
 cat("Country", COUNTRY, "| group", grp, "|", nrow(d), "weeks |", format(min(as.Date(d$week))), "to", format(max(as.Date(d$week))), "\n")
 
 cat("\n1a. Step at each Meta date, % change in the weekly mean (HAC p). Elections as dummies.\n")
@@ -176,7 +192,7 @@ if (!file.exists(COMP_FILE)) {
 # (politicians), so the gap is re-estimated on each Page's own posts.
 POL_POSTS <- sub("weekly_aggregation", "cleaned_posts", WEEKLY_FILE)
 if (file.exists(COMP_FILE) && file.exists(POL_POSTS)) {
-OUT_DIR <- file.path("comparison_pages", COUNTRY, "collection")
+OUT_DIR <- dirname(COMP_FILE)   # comparison_posts_{COUNTRY}.rds sits beside the weekly file
 posts <- readRDS(file.path(OUT_DIR, paste0("comparison_posts_", COUNTRY, ".rds"))) |>
   mutate(date = as.Date(ct, tz = "UTC"), week = date - as.integer(format(date, "%w")), main_list = "Comparison")
 # same imputation path as collect_v2.R step F
@@ -188,7 +204,12 @@ if (!exists("impute_views") && file.exists("scripts/utils.R")) {
 }
 posts$views_imp <- if (exists("impute_views") && exists("calculate_imputation_params"))
   impute_views(posts$statistics.views, posts$main_list, calculate_imputation_params(posts, group_col = "main_list")) else posts$statistics.views
-pp <- readRDS(POL_POSTS) |>
+pp <- readRDS(POL_POSTS)
+if (GROUP_COL %in% names(pp)) pp$main_list <- as.character(pp[[GROUP_COL]]) else pp$main_list <- grp
+if (!grp %in% pp$main_list) stop("POL_POSTS has no rows for group ", grp, " in column ", GROUP_COL)
+miss <- setdiff(c("week", "surface.id", "post_owner.id", "statistics.views"), names(pp))
+if (length(miss)) stop("POL_POSTS lacks ", paste(miss, collapse = ", "), "; it has: ", paste(names(pp), collapse = ", "))
+pp <- pp |>
   filter(main_list == grp) |> select(week, surface.id, post_owner.id, statistics.views) |>
   mutate(week = as.Date(week), own = !is.na(post_owner.id) & post_owner.id == surface.id)
 invisible(gc())
@@ -213,4 +234,23 @@ run_gap("all/own", g2$pol, g2$comp_own)
 for (nm in c("pol_own", "comp_own")) { f <- its_fit(log(g2[[nm]]), g2$week, dates, el)
   cat(sprintf("  %-10s", nm), paste(names(dates), fmt(f$b[names(dates)], f$p[names(dates)]), collapse = " | "), "\n") }
 show_bp("gap_own", bp_explore(log(g2$pol_own) - log(g2$comp_own), g2$week, el), dates)
+}
+
+# --- Part 4: sensitivity, steps at the paper's breakpoints ---------------------
+# The paper's T1-T3 were found by breakpoint detection on the politicians' own
+# series, so a step there is not a confirmatory test: report it as sensitivity.
+# Needs gd (Part 2) and, for own posts, g2 (Part 3) from this session.
+if (exists("gd")) {
+  pb <- PAPER[[COUNTRY]]
+  show_steps <- function(lbl, y, week) { f <- its_fit(y, week, pb, el)
+    cat(sprintf("  %-9s", lbl), paste(names(pb), fmt(f$b[names(pb)], f$p[names(pb)]), collapse = " | "),
+        "| Wald p", signif(f$wald_p, 2), "| BIC", round(f$bic, 1), "\n") }
+  cat("\n4. Sensitivity: steps at the paper's breaks (", paste(names(pb), pb, collapse = ", "),
+      "), % change in the weekly mean (HAC p). Elections as dummies.\n")
+  show_steps("pol", log(gd$pol), gd$week); show_steps("comp", log(gd$comp), gd$week)
+  show_steps("gap", log(gd$pol) - log(gd$comp), gd$week)
+  if (exists("g2")) {
+    show_steps("pol_own", log(g2$pol_own), g2$week); show_steps("comp_own", log(g2$comp_own), g2$week)
+    show_steps("gap_own", log(g2$pol_own) - log(g2$comp_own), g2$week)
+  }
 }

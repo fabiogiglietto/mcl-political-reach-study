@@ -70,7 +70,7 @@ Leave the notebooks without outputs when you close them (Edit → Clear Outputs 
 
 In a new R notebook: set `COUNTRY <- "BR"`, `WEEKLY_FILE` (the paper's Brazilian `weekly_aggregation_*.rds`) and `COMP_FILE <- "~/shared/brpol/r39_comparison/BR/comparison_weekly_BR.rds"`, then paste `its_meta_dates.R`. Part 3 also needs the politicians' `cleaned_posts_*.rds` in the same folder as `WEEKLY_FILE`, with `views_imputed`, `post_owner.id` and `surface.id`; it is skipped if missing. Report the own-posts gap as the main result. The script uses `strucchange` (install it from the SRE's CRAN mirror if needed). Check `PHASE_CUTS$BR` in `collect_v2.R` against the manuscript's Brazilian phase dates.
 
-If the audit removes Pages, the weekly file has to be rebuilt from `comparison_posts_BR.rds` without them (step F of `collect_v2.R`, no budget). Ask Fabio before the analysis.
+The audit (15 December) removed nothing: 0 of 49 Pages coded by both coders were flagged by either, so `comparison_weekly_BR.rds` is final and needs no rebuild. If the politicians' group in the Brazilian weekly file is not called `MPs_Reelected` or `MPs`, also set `POL_GROUP` (one of `unique(readRDS(WEEKLY_FILE)$main_list)`); the script stops and says so otherwise.
 
 Rules that are not optional: post-level data never leaves the SRE, only counts, tables and figures exported as images. The SRE deletes every non-notebook file in home on the 1st of the month.
 
