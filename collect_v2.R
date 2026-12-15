@@ -9,10 +9,11 @@
 #   A. Free positive control: a preview with the paper's exact `fields`
 #      string; stops unless statistics.views, surface.id and creation_time
 #      come back.
-#   B. Free estimates per page x year; a page-year over 90,000 is split into
-#      quarters.
+#   B. Pages packed into a few jobs per year, sized from step 4's estimates
+#      and re-estimated as a whole (free) to stay under the 100,000 cap.
 #   C. Budget check against max_usage_limit read from `budgets`.
-#   D. Guarded SNAPSHOT submissions, one per page x year, at most 1 a minute.
+#   D. Guarded submissions (SNAPSHOT, or LIVE when the snapshot cap is full),
+#      one per packed job, at most 1 a minute.
 #      A ledger written right after each submission makes a rerun a no-op.
 #      (Deleting a job does not refund its budget.)
 #   E. Wait, download in the SAME calendar month (no job survives the
@@ -59,8 +60,16 @@ WINDOW <- list(BR = c("2021-01-03", "2025-12-27"), IT = c("2021-01-03", "2025-11
 stopifnot("COUNTRY must be IT or BR" = COUNTRY %in% names(WINDOW))
 WINDOW_START <- as.POSIXct(paste(WINDOW[[COUNTRY]][1], "00:00:00"), tz = "UTC")
 WINDOW_END   <- as.POSIXct(paste(WINDOW[[COUNTRY]][2], "23:59:59"), tz = "UTC")
-SPLIT_ABOVE  <- 90000          # page-years above this are split into quarters
+SPLIT_ABOVE  <- 90000          # a job's estimate must stay under this (the cap is 100,000)
+# Each paper's phases (as in comparison_pages_v2.R): T0..T3 starts, then window end + 1 day.
+PHASE_CUTS <- list(BR = c("2021-01-03", "2021-09-26", "2023-04-30", "2025-03-09", "2025-12-28"),
+                   IT = c("2021-01-03", "2021-09-19", "2023-01-01", "2025-03-09", "2025-11-30"))
 MAX_SNAPSHOTS <- 90            # the cap is 100 concurrent SNAPSHOT jobs per user
+# LIVE jobs cost the same budget and do not count against the snapshot cap
+# (subcode 3790172). Their data are deleted after 30 days, which does not matter
+# here: each result is downloaded at once, and no job survives the monthly wipe.
+if (!exists("JOB_MODE")) JOB_MODE <- "SNAPSHOT"
+stopifnot(JOB_MODE %in% c("SNAPSHOT", "LIVE"))
 FREE_SLOTS_BY_DELETING <- TRUE # delete OUR jobs once downloaded, only when slots run out
 BUDGET_MARGIN <- 1.2           # estimates can run ~20% high; rows are reserved at submit
 LABEL <- format(Sys.Date(), "%Y%m%d")
@@ -145,49 +154,81 @@ assert_fields(pc$data, "the preview with the paper's fields")
 cat("Positive control OK:", paste(REQUIRED, collapse = ", "), "present\n")
 
 # =============================================================================
-# B. Chunks: page x year, page-years above SPLIT_ABOVE split into quarters
+# B. Chunks: Pages packed into jobs, per year, each under SPLIT_ABOVE rows
 # =============================================================================
+# One job per Page and year would mean ~5 jobs per Page at 1 a minute (16 h
+# for 187 Pages). Instead, each year's Pages are packed into as few jobs as fit
+# under SPLIT_ABOVE estimated rows (at most 250 surface_ids each). Sizes come
+# from step 4's per-phase estimates (estimates.rds, prorated by days); every
+# packed job is then re-estimated as a whole (free) and halved while it is
+# over the cap or not expected to complete.
 make_windows <- function(starts, ends) tibble(
   start = pmax(as.POSIXct(starts, tz = "UTC"), WINDOW_START),
   end   = pmin(as.POSIXct(ends, tz = "UTC"), WINDOW_END))
 YEARS <- make_windows(paste0(2021:2025, "-01-01 00:00:00"), paste0(2021:2025, "-12-31 23:59:59")) |>
   mutate(unit = paste0("Y", 2021:2025))
-quarters_of <- function(y) {
-  q <- c("01-01", "04-01", "07-01", "10-01")
-  qe <- c("03-31", "06-30", "09-30", "12-31")
-  make_windows(paste0(y, "-", q, " 00:00:00"), paste0(y, "-", qe, " 23:59:59")) |>
-    mutate(unit = paste0("Y", y, "Q", 1:4))
-}
-estimate_chunk <- function(pid, start, end) {
-  e <- mcl_get("facebook/posts/estimate", list("surface_ids" = list(pid),
+BATCH_TARGET <- 60000          # packing target; the re-estimate must stay under SPLIT_ABOVE
+BATCH_MAX_IDS <- 250L
+estimate_ids <- function(ids, start, end) {
+  e <- mcl_get("facebook/posts/estimate", list("surface_ids" = as.list(ids),
                  "since" = as.integer(start), "until" = as.integer(end)))
   tibble(est = as.numeric(e$estimated_results %||% NA), complete = isTRUE(e$expected_complete))
+}
+prorated_year_sizes <- function() {
+  f <- file.path(OUT_ROOT, COUNTRY, "estimates.rds")       # written by comparison_pages_v2.R step 4
+  if (!file.exists(f)) return(NULL)
+  ph <- PHASE_CUTS[[COUNTRY]]
+  pw <- tibble(phase = paste0("T", 0:3), ps = as.Date(ph[1:4]), pe = as.Date(ph[2:5]) - 1)
+  readRDS(f) |> filter(page_id %in% FINAL_IDS) |> inner_join(pw, by = "phase") |>
+    tidyr::crossing(YEARS |> transmute(unit, ys = as.Date(start), ye = as.Date(end))) |>
+    mutate(ov = pmax(0, as.numeric(pmin(pe, ye) - pmax(ps, ys)) + 1),
+           part = est * ov / (as.numeric(pe - ps) + 1)) |>
+    group_by(page_id, unit) |> summarise(size = sum(part, na.rm = TRUE), .groups = "drop")
+}
+pack <- function(sz) {          # first-fit decreasing; Pages with size 0 still go in a job
+  sz <- arrange(sz, desc(size)); bins <- list(); load <- numeric()
+  for (r in seq_len(nrow(sz))) {
+    j <- which(load + sz$size[r] <= BATCH_TARGET & lengths(bins) < BATCH_MAX_IDS)[1]
+    if (is.na(j)) { bins[[length(bins) + 1]] <- sz$page_id[r]; load <- c(load, sz$size[r]) }
+    else { bins[[j]] <- c(bins[[j]], sz$page_id[r]); load[j] <- load[j] + sz$size[r] }
+  }
+  bins
+}
+fit_batch <- function(ids, start, end) {   # re-estimate; halve until it fits
+  e <- estimate_ids(ids, start, end)
+  if ((is.na(e$est) || e$est > SPLIT_ABOVE || !e$complete) && length(ids) > 1) {
+    h <- ceiling(length(ids) / 2)
+    return(c(fit_batch(ids[1:h], start, end), fit_batch(ids[(h + 1):length(ids)], start, end)))
+  }
+  if (is.na(e$est) || e$est > 100000 || !e$complete)
+    stop("one Page-year exceeds the cap: split it by quarter by hand (", ids, ")")
+  list(list(ids = ids, est = e$est))
 }
 
 chunks_file <- file.path(OUT_DIR, "chunks.rds")
 if (file.exists(chunks_file)) {
   chunks <- readRDS(chunks_file)
   stopifnot("FINAL_IDS changed since chunks.rds was written" =
-              setequal(unique(chunks$page_id), FINAL_IDS))
+              setequal(unique(unlist(chunks$page_ids)), FINAL_IDS))
 } else {
-  chunks <- map(FINAL_IDS, \(pid) {
-    yr <- YEARS |> mutate(page_id = pid, est_tbl = map2(start, end, \(s, e) estimate_chunk(pid, s, e))) |>
-      tidyr::unnest(est_tbl)
-    big <- filter(yr, est > SPLIT_ABOVE | !complete)
-    if (nrow(big)) {
-      q <- map(as.integer(substr(big$unit, 2, 5)), quarters_of) |> list_rbind() |>
-        mutate(page_id = pid, est_tbl = map2(start, end, \(s, e) estimate_chunk(pid, s, e))) |>
-        tidyr::unnest(est_tbl)
-      if (any(q$est > 100000 | !q$complete)) stop("page ", pid, ": a quarter still exceeds the cap")
-      yr <- bind_rows(filter(yr, !unit %in% big$unit), q)
-    }
-    yr
+  sizes <- prorated_year_sizes()
+  if (is.null(sizes)) sizes <- tidyr::crossing(page_id = FINAL_IDS, unit = YEARS$unit, size = 0)
+  sizes <- tidyr::complete(sizes, page_id = FINAL_IDS, unit = YEARS$unit, fill = list(size = 0))
+  chunks <- map(seq_len(nrow(YEARS)), \(y) {
+    yr <- YEARS[y, ]
+    bins <- pack(filter(sizes, unit == yr$unit))
+    fitted <- unlist(map(bins, \(b) fit_batch(b, yr$start, yr$end)), recursive = FALSE)
+    cat(yr$unit, ":", length(fitted), "jobs,", sum(map_dbl(fitted, "est")), "estimated rows\n"); flush.console()
+    tibble(unit = yr$unit, start = yr$start, end = yr$end,
+           page_ids = map(fitted, "ids"), est = map_dbl(fitted, "est"))
   }) |> list_rbind() |>
-    mutate(key = paste(COUNTRY, page_id, unit, sep = "_")) |>
-    arrange(page_id, start)
+    group_by(unit) |> mutate(key = paste(COUNTRY, unit, sprintf("b%02d", row_number()), sep = "_")) |>
+    ungroup()
+  stopifnot("every Page must be in every year's jobs" =
+              all(sapply(split(chunks$page_ids, chunks$unit), \(x) setequal(unlist(x), FINAL_IDS))))
   saveRDS(chunks, chunks_file)
 }
-cat(nrow(chunks), "chunks;", sum(chunks$est), "estimated rows\n")
+cat(nrow(chunks), "jobs;", sum(chunks$est), "estimated rows\n")
 
 # =============================================================================
 # C. Budget check
@@ -261,19 +302,19 @@ for (k in seq_len(nrow(pending))) {
   name <- paste("R3.9 comparison", ch$key, LABEL)
   if (already_submitted_by_name(paste("R3.9 comparison", ch$key)))  # guard 2: query names
     stop("A query named like '", name, "' already exists: add it to the ledger by hand, do not resubmit")
-  while (active_snapshots() >= MAX_SNAPSHOTS) {
+  while (JOB_MODE == "SNAPSHOT" && active_snapshots() >= MAX_SNAPSHOTS) {
     if (!FREE_SLOTS_BY_DELETING) stop("Snapshot slots exhausted (", MAX_SNAPSHOTS, ")")
     free_one_slot()
   }
   if (headroom() < BUDGET_MARGIN * ch$est) stop("Budget headroom too low for ", ch$key)
 
   res <- mcl_fromJSON(client$post(path = "facebook/posts/job", params = list(
-    "surface_ids" = list(ch$page_id),
+    "surface_ids" = as.list(ch$page_ids[[1]]),
     "since" = as.integer(ch$start), "until" = as.integer(ch$end),
     "fields" = FIELDS,
-    "mode" = "SNAPSHOT",
+    "mode" = JOB_MODE,
     "name" = name,
-    "description" = paste("Non-political comparison Page for R3.9, MCL v6.0,",
+    "description" = paste("Non-political comparison Pages for R3.9 (", length(ch$page_ids[[1]]), "Pages), MCL v6.0,",
                           format(ch$start, "%Y-%m-%d"), "to", format(ch$end, "%Y-%m-%d"))))$text)
   write_ledger(bind_rows(read_ledger(), tibble(               # written before anything else
     key = ch$key, job_id = as.character(res$id), query_id = as.character(res$query_id %||% NA),
@@ -302,6 +343,13 @@ posts <- posts |>
   mutate(ct = parse_mcl_time(creation_time)) |>
   filter(ct >= WINDOW_START, ct <= WINDOW_END) |>
   distinct(id, .keep_all = TRUE)
+# A few posts come back without surface information: for Italy (14 Dec 2026) 13 of
+# 339,057, all Stories, the same gap notebook 01 fills from post_owner. Here their
+# post_owner is not one of the requested Pages, so they cannot be assigned to one
+# and are dropped and counted.
+n_no_surface <- sum(is.na(posts$surface.id))
+posts <- filter(posts, !is.na(surface.id))
+cat("Dropped", n_no_surface, "posts without surface.id\n")
 stopifnot("posts from pages outside FINAL_IDS" = all(posts$surface.id %in% FINAL_IDS))
 cat("Rows:", n_raw, "downloaded,", nrow(posts), "after window and de-duplication\n")
 saveRDS(posts, file.path(OUT_DIR, paste0("comparison_posts_", COUNTRY, ".rds")))  # stays in the SRE
@@ -316,33 +364,41 @@ posts <- posts |>
            grepl("video|reel", tolower(content_type)) else NA)
 
 # The paper's activity filter, applied to collected posts: posts in every phase.
-phase_of <- function(d) cut(d, breaks = as.Date(c("2021-01-03", "2021-09-26", "2023-04-30",
-                                                  "2025-03-09", "2025-12-28")),
+phase_of <- function(d) cut(d, breaks = as.Date(PHASE_CUTS[[COUNTRY]]),
                             labels = c("T0", "T1", "T2", "T3"), right = FALSE)
 active <- posts |> mutate(phase = phase_of(date)) |>
   group_by(surface.id) |> summarise(n_phases = n_distinct(phase), .groups = "drop")
 cat(sum(active$n_phases < 4), "of", nrow(active), "pages fail the activity filter\n")
 
 # Same imputation as the paper for views withheld below 100 (scripts/utils.R).
-if (file.exists("scripts/utils.R")) {
+# The SRE folder may not hold the repo: the two functions can instead be defined
+# in an earlier cell (copied from scripts/utils.R).
+if (!exists("impute_views") && file.exists("scripts/utils.R")) {
   # Take only the two imputation functions: utils.R also loads packages that
   # the SRE may not have.
   ex <- parse("scripts/utils.R")
   want <- vapply(ex, \(e) is.call(e) && identical(e[[1]], as.name("<-")) &&
                    as.character(e[[2]])[1] %in% c("calculate_imputation_params", "impute_views"), TRUE)
   for (e in ex[want]) eval(e, envir = globalenv())
-  imp <- calculate_imputation_params(posts, group_col = "main_list")
-  posts$views_imp <- impute_views(posts$statistics.views, posts$main_list, imp)
-} else {
-  warning("scripts/utils.R not found: views_imp = statistics.views (no imputation)")
-  posts$views_imp <- posts$statistics.views
 }
+# Stop rather than warn: without imputation the comparison series is not on the
+# same footing as the politicians' (Italy, 15 Dec 2026: 90% of reshares lack views).
+if (!(exists("impute_views") && exists("calculate_imputation_params")))
+  stop("Imputation functions missing: define calculate_imputation_params() and ",
+       "impute_views() from scripts/utils.R in an earlier cell, or run from the repo root")
+imp <- calculate_imputation_params(posts, group_col = "main_list")
+posts$views_imp <- impute_views(posts$statistics.views, posts$main_list, imp)
 
+# Own posts: authored by the Page itself, not reshares of other accounts.
+posts$own <- if ("post_owner.id" %in% names(posts))
+  !is.na(posts$post_owner.id) & posts$post_owner.id == posts$surface.id else TRUE
 weekly <- posts |>
   mutate(active_all = surface.id %in% active$surface.id[active$n_phases == 4]) |>
   group_by(week, active_all) |>
   summarise(n_posts = n(), n_pages = n_distinct(surface.id),
             avg_views = mean(views_imp, na.rm = TRUE),
+            n_views = sum(!is.na(views_imp)),       # reshares often lack views
+            own_avg_views = mean(views_imp[own], na.rm = TRUE),
             video_share = mean(is_video),
             .groups = "drop")
 page_weekly <- posts |>                         # input to the account-level estimand
@@ -350,4 +406,4 @@ page_weekly <- posts |>                         # input to the account-level est
   summarise(n_posts = n(), avg_views = mean(views_imp, na.rm = TRUE), .groups = "drop")
 saveRDS(list(weekly = weekly, page_weekly = page_weekly, activity = active),
         file.path(OUT_DIR, paste0("comparison_weekly_", COUNTRY, ".rds")))
-cat("Weeks:", n_distinct(weekly$week), "(expect 260)\n")
+cat("Weeks:", n_distinct(weekly$week), "(expect", c(BR = 260, IT = 256)[[COUNTRY]], ")\n")

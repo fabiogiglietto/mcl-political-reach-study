@@ -223,16 +223,19 @@ client <- list(
         dir.create(directory, recursive = TRUE, showWarnings = FALSE)
         p <- j$params
         s <- as.numeric(p$since); u <- as.numeric(p$until)
-        pg <- mock$pages[mock$pages$id %in% unlist(p$surface_ids), ]
+        pgs <- mock$pages[mock$pages$id %in% unlist(p$surface_ids), ]
         yr <- as.integer(format(as.POSIXct(s, origin = "1970-01-01", tz = "UTC"), "%Y"))
-        n <- if (yr >= pg$dead_after) 0L else as.integer(pg$posts_per_day * (u - s) / 86400 / 20)
-        if (n == 0L) { writeLines("[]", file.path(directory, filename)); return(invisible()) }
-        # a few posts 1 hour outside the window, as the until-boundary may leak
-        ts <- as.POSIXct(c(runif(n - 1, s, u), u + 1800), origin = "1970-01-01", tz = "UTC")
-        views <- ifelse(runif(n) < 0.2, NA, round(rexp(n) * 5e3) + 101)
-        ids <- paste0("3", sprintf("%015d", sample(1e9, n)))
-        ids[n] <- ids[1]                                  # one duplicate row
-        recs <- vapply(seq_len(n), function(i) mock_post_json(ids[i], pg, ts[i], views[i], TRUE), "")
+        recs <- unlist(lapply(seq_len(nrow(pgs)), function(r) {   # a job may hold several Pages
+          pg <- pgs[r, ]
+          n <- if (yr >= pg$dead_after) 0L else as.integer(pg$posts_per_day * (u - s) / 86400 / 20)
+          if (n < 2L) return(character(0))
+          # a few posts 1 hour outside the window, as the until-boundary may leak
+          ts <- as.POSIXct(c(runif(n - 1, s, u), u + 1800), origin = "1970-01-01", tz = "UTC")
+          views <- ifelse(runif(n) < 0.2, NA, round(rexp(n) * 5e3) + 101)
+          ids <- paste0("3", sprintf("%015d", sample(1e9, n)))
+          ids[n] <- ids[1]                                  # one duplicate row
+          vapply(seq_len(n), function(i) mock_post_json(ids[i], pg, ts[i], views[i], TRUE), "")
+        }))
         writeLines(paste0("[", paste(recs, collapse = ",\n"), "]"), file.path(directory, filename))
       }
     )
