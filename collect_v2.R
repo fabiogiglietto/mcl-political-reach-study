@@ -41,7 +41,9 @@ library(dplyr)
 library(purrr)
 library(readr)
 
-OUT_DIR <- file.path(OUT_ROOT, COUNTRY, "collection")
+# COLLECT_DIR moves the bulky raw job files elsewhere (e.g. off the 5 GB shared
+# volume); estimates.rds is still read from OUT_ROOT/COUNTRY.
+OUT_DIR <- if (exists("COLLECT_DIR")) COLLECT_DIR else file.path(OUT_ROOT, COUNTRY, "collection")
 dir.create(file.path(OUT_DIR, "jobs"), recursive = TRUE, showWarnings = FALSE)
 
 if (!exists("client")) {
