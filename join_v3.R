@@ -19,11 +19,14 @@
 # 100 are imputed by group with the notebook's power-law ratio. Posts from the
 # paper's file keep their published values, imputed ones included, so weeks that
 # come only from that file must reproduce the published weekly means (checked).
-# Comparison posts keep missing views: the analysis scripts impute them.
+# Comparison posts without reactions, shares or comments are removed too (decided
+# 22 December 2026); the subfolder unfiltered/ keeps them, for a check. Comparison
+# posts keep missing views: the analysis scripts impute them.
 #
 # Output in OUT_DIR, names and columns as the analysis scripts expect:
 #   cleaned_posts_v3.rds, weekly_aggregation_v3.rds       (WEEKLY_FILE)
 #   comparison_posts_IT.rds, comparison_weekly_IT.rds     (COMP_FILE), pages.rds
+#   unfiltered/ with the same two comparison files        (COMP_FILE for the check)
 # Nothing already in OUT_DIR is overwritten unless OVERWRITE is TRUE.
 #
 # Settings from an earlier cell: V3_ROOT, PAPER_WEEKLY, COMP_DIR, OUT_DIR,
@@ -42,8 +45,9 @@ if (!exists("OVERWRITE")) OVERWRITE <- FALSE
 WIN <- as.Date(c("2020-01-05", WIN_END))
 say <- function(...) cat(..., "\n", sep = "")
 OUT <- file.path(OUT_DIR, c(posts = "cleaned_posts_v3.rds", weekly = "weekly_aggregation_v3.rds", cposts = "comparison_posts_IT.rds",
-                            cweekly = "comparison_weekly_IT.rds", pages = "pages.rds"))
-names(OUT) <- c("posts", "weekly", "cposts", "cweekly", "pages")
+                            cweekly = "comparison_weekly_IT.rds", pages = "pages.rds",
+                            uposts = "unfiltered/comparison_posts_IT.rds", uweekly = "unfiltered/comparison_weekly_IT.rds"))
+names(OUT) <- c("posts", "weekly", "cposts", "cweekly", "pages", "uposts", "uweekly")
 PAPER_POSTS <- sub("weekly_aggregation", "cleaned_posts", PAPER_WEEKLY)
 stopifnot("WIN_END must be a Saturday after 31 August 2025" = format(WIN[2], "%w") == "6" && WIN[2] > as.Date("2025-09-06"),
           "output files exist already: set OVERWRITE <- TRUE or another OUT_DIR" = OVERWRITE || !any(file.exists(OUT)),
@@ -196,16 +200,22 @@ cmp <- dedupe(cmp, "\nComparison")
 no_gap(cmp, CMP, "comparison Pages")
 stopifnot("comparison Pages outside the roster" = all(cmp$surface.id %in% as.character(roster$comp)),
           "an account is in both groups" = !any(cmp$surface.id %in% pol$surface.id))
-own <- !is.na(cmp$post_owner.id) & cmp$post_owner.id == cmp$surface.id
-na_eng <- !complete.cases(cmp[STATS[-1]])
-say(nrow(cmp), " posts, ", n_distinct(cmp$surface.id), " Pages | own posts ", sprintf("%.1f%%", 100 * mean(own)),
-    " | own posts with missing reactions, shares or comments (kept here, removed for politicians): ", sprintf("%.2f%%", 100 * mean(na_eng[own])))
 cmp$week <- wk_of(cmp$date); cmp$main_list <- "Comparison"
+unf <- cmp                                                                # as collected, for the check
+na_eng <- !complete.cases(cmp[STATS[-1]]); own <- !is.na(cmp$post_owner.id) & cmp$post_owner.id == cmp$surface.id
+cmp <- cmp[!na_eng, ]
+say(nrow(unf), " posts, ", n_distinct(unf$surface.id), " Pages | removed for missing reactions, shares or comments: ", sum(na_eng),
+    sprintf(" (%.2f%% of own posts)", 100 * mean(na_eng[own])), " | left: ", nrow(cmp), " posts, ", n_distinct(cmp$surface.id), " Pages")
+no_gap(cmp, CMP, "comparison Pages after the removal")
 # imputed exactly as its_meta_dates.R does on the saved file, so its rebuilt series must match
-v <- impute_views(cmp$statistics.views, cmp$main_list, calculate_imputation_params(cmp, group_col = "main_list"))
-cweekly <- tibble(week = cmp$week, id = cmp$surface.id, v = v, own = own) |> group_by(week) |>
-  summarise(n_posts = n(), n_pages = n_distinct(id), avg_views = mean(v), n_views = sum(!is.na(v)), own_avg_views = mean(v[own]), .groups = "drop")
-if (nrow(cweekly) != n_weeks) stop("comparison weeks: ", nrow(cweekly), ", expected ", n_weeks)
+comp_weekly <- function(x) {
+  v <- impute_views(x$statistics.views, x$main_list, calculate_imputation_params(x, group_col = "main_list"))
+  r <- tibble(week = x$week, id = x$surface.id, v = v, own = !is.na(x$post_owner.id) & x$post_owner.id == x$surface.id) |> group_by(week) |>
+    summarise(n_posts = n(), n_pages = n_distinct(id), avg_views = mean(v), n_views = sum(!is.na(v)), own_avg_views = mean(v[own]), .groups = "drop")
+  if (nrow(r) != n_weeks) stop("comparison weeks: ", nrow(r), ", expected ", n_weeks)
+  r
+}
+cweekly <- comp_weekly(cmp); uweekly <- comp_weekly(unf)
 
 # --- The joins: four full weeks before and after ------------------------------------------
 say("\nLevels around each join (mean of 4 full weeks before and after; the week of the join is left out):")
@@ -220,9 +230,10 @@ jt <- bind_rows(lapply(seq_len(nrow(joins)), function(j) { d <- joins$from[j]
 print(as.data.frame(jt), row.names = FALSE)
 
 # --- Save -----------------------------------------------------------------------------------
-dir.create(OUT_DIR, recursive = TRUE, showWarnings = FALSE)
+dir.create(file.path(OUT_DIR, "unfiltered"), recursive = TRUE, showWarnings = FALSE)
 saveRDS(pol, OUT[["posts"]]); saveRDS(weekly, OUT[["weekly"]])
 saveRDS(as_tibble(cmp), OUT[["cposts"]]); saveRDS(list(weekly = cweekly), OUT[["cweekly"]])
+saveRDS(as_tibble(unf), OUT[["uposts"]]); saveRDS(list(weekly = uweekly), OUT[["uweekly"]])      # pages.rds is found one folder up
 pf <- c(file.path(COMP_DIR, "pages.rds"), file.path(dirname(COMP_DIR), "pages.rds")); pf <- pf[file.exists(pf)][1]
 if (is.na(pf)) say("\nNOTE: pages.rds not found: no family or political-ads checks later") else
   invisible(file.copy(pf, OUT[["pages"]], overwrite = OVERWRITE))

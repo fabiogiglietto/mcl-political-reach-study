@@ -74,7 +74,14 @@ check(max(abs(a - b[names(a)])) < 1e-6, "fixest equals lm with explicit dummies"
 if (PART == "window") {
 cat("\n######## 1b. the paper's window and the audit\n")
 sim(function(w) log(.65) * pol_per(w) + camp(w), 1)
-DROP_IDS <- paste0("page", 1:3); N_PERM <- 9L; WIN <- as.Date(c("2021-01-03", "2025-11-23")); source("did_account.R")
+DROP_IDS <- paste0("page", 1:3); N_PERM <- 9L; WIN <- as.Date(c("2021-01-03", "2025-11-23"))
+z <- readRDS(file.path(dir, "comparison_posts_IT.rds")); z$statistics.reaction_count <- ifelse(seq_len(nrow(z)) %% 16 == 0, NA, 10)
+dir.create(file.path(dir, "unfiltered")); saveRDS(z, file.path(dir, "unfiltered", "comparison_posts_IT.rds"))
+saveRDS(z, file.path(dir, "comparison_posts_IT.rds"))
+check(inherits(try(source("did_account.R"), silent = TRUE), "try-error"), "refuses a main file with posts that lack reactions")
+saveRDS(z[!is.na(z$statistics.reaction_count), ], file.path(dir, "comparison_posts_IT.rds")); source("did_account.R")
+u <- did$robustness[did$robustness$spec == "Pages' posts without reactions kept", ]
+check(nrow(u) == 1 && u$n_comp == 69 && u$e1 != did$main$e1 && abs(u$e1 - did$main$e1) < .05 && !is.null(did$unfiltered), "the check with those posts kept is reported")
 check(length(wks) == 256 && did$main$n_comp == 69, "runs on the paper's window; audited-out Pages are dropped")
 }
 if (PART == "null") {

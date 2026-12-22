@@ -78,3 +78,11 @@ For re-elected MPs the fall is a staircase from spring 2021 to August 2023, not 
 - These series contain politicians only. They say nothing yet about whether the fall was specific to politics.
 
 Next: the same tests on January 2020 to November 2026, where T1 is no longer at the edge.
+
+## 2. Comparison group: audit
+
+Two coders independently coded a random 50 of the 187 comparison Pages (22 December 2026). Both coded all 50 as not political.
+
+- Agreement 100%. Cohen's kappa is undefined, because only one category was used.
+- No Page is dropped. With 0 of 50 political, at most 9 of the 187 (5%) are likely to be (one-sided 95% bound, sampling without replacement).
+- Four of the 50 post in English. They stay in the comparison group; test A is repeated with Italian-language Pages only.

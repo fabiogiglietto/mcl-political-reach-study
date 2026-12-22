@@ -87,3 +87,11 @@ Meta never confirmed Italian dates. Audience interest in politics may have chang
 - Language is not an audit criterion, and these Pages stay in the main comparison: the weekly results with them had already been seen.
 - Test A is repeated with Italian-language Pages only: at least half of the Page's own posts with a recognised language, from before 10 October 2021, are Italian (`page_language.R`; posts of 10 words or more; Pages with fewer than 20 such posts are "unknown" and left out of the check).
 - The verdict stays on all Pages. If H1, H2 or the size rule holds in one version and not in the other, the paper says so.
+
+**22 December 2026, comparison group final.** Both coders coded all 50 audit Pages as not political: agreement 100%, Cohen's kappa undefined because only one category was used. No Page is dropped; the comparison group is the 187 Pages.
+
+**22 December 2026, cleaning rule added before any account-level result was computed: comparison posts without a reaction count are removed.**
+
+- **Why:** the paper removes politicians' posts with missing reactions, shares or comments. The comparison posts had not been filtered this way. Only reactions are ever missing. Own posts affected: comparison Pages 6.2% in 2020 and 6.1% in 2021-2025 (17,323 posts, 3,296 of them from one Page); politicians 2.0% in 2020 and 1.3% in September-December 2025.
+- **Now:** both groups follow the paper's rule in all analyses. The weekly comparison of 2021-2025, already seen without this filter, is run again with it, and both versions are reported.
+- **Check:** test A is repeated with these posts kept. The verdict stays on the filtered data. If H1, H2 or the size rule holds in one version and not in the other, the paper says so.
