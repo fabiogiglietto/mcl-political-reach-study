@@ -93,18 +93,20 @@ Two coders independently coded a random 50 of the 187 comparison Pages (22 Decem
 
 Meta often returns posts with 10,000 or more reactions without the reaction count, and the paper removed posts without it. The new rule keeps them (`plan_it_v3.md`, 22 December 2026). `join_v3.R` and `run_paper_window.R`, run in the SRE on 22 December 2026; logs and figures in `shared/itapol/r39_comparison/v3/new_rule/` and `published_rule/`. Under the published rule, the joined file reproduces the paper's weekly means exactly in the 243 weeks that come from the paper's own reading.
 
-Three versions are compared: the paper's file; the joined file under the paper's rule, where September-November 2025 was read again in December 2026; and the joined file under the new rule. Restored posts up to August 2025: 10,885.
+Three versions are compared: the paper's file; the joined file under the paper's rule, where September-November 2025 was read again in December 2026; and the joined file under the new rule. Restored posts up to August 2025: 23,013, of which 12,128 from the nine added accounts.
+
+**Nine added accounts.** The new rule includes the 9 accounts the paper's cleaning removed completely (3 re-elected MPs, 3 new MPs, 3 prominent politicians). Their posts of 2020 (2,522) and September-December 2025 (984) were collected on 22 December 2026. The joined file has 3,063,567 politicians' posts. An earlier run on the same day, without them, gave the same dates and nearly the same figures; the differences are listed at the end of this section. The version under the paper's rule does not include them, and its results are identical to the earlier run.
 
 ### Mean weekly views by phase, at the paper's breakpoints
 
 | Group | Version | T0 | T1 | T2 | T3 | T1 vs T0 | T2 vs T0 | T3 vs T2 | T3 vs T0 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Re-elected MPs | paper | 52,826 | 25,963 | 14,794 | 35,415 | -50.9% | -72.0% | +139.4% | -33.0% |
-| | new rule | 68,243 | 29,521 | 15,851 | 36,934 | -56.7% | -76.8% | +133.0% | -45.9% |
+| | new rule | 67,627 | 29,427 | 15,786 | 36,689 | -56.5% | -76.7% | +132.4% | -45.7% |
 | New MPs | paper | 27,574 | 17,651 | 13,525 | 40,845 | -36.0% | -51.0% | +202.0% | +48.1% |
-| | new rule | 29,564 | 21,099 | 14,394 | 41,842 | -28.6% | -51.3% | +190.7% | +41.5% |
+| | new rule | 29,273 | 20,846 | 14,157 | 41,311 | -28.8% | -51.6% | +191.8% | +41.1% |
 | Prominent politicians | paper | 84,317 | 49,001 | 36,232 | 58,064 | -41.9% | -57.0% | +60.3% | -31.1% |
-| | new rule | 93,656 | 53,585 | 38,112 | 60,158 | -42.8% | -59.3% | +57.8% | -35.8% |
+| | new rule | 93,721 | 53,515 | 38,038 | 60,396 | -42.9% | -59.4% | +58.8% | -35.6% |
 | Extremists | paper | 12,491 | 12,144 | 9,402 | 9,296 | -2.8% | -24.7% | -1.1% | -25.6% |
 | | new rule | 13,486 | 14,149 | 9,982 | 9,647 | +4.9% | -26.0% | -3.4% | -28.5% |
 
@@ -116,16 +118,16 @@ Means of the weekly means; the paper's text may average differently, so its perc
 | --- | --- | --- | --- |
 | T1 / T2 / T3 | 19 Sep 2021 / 1 Jan 2023 / 9 Mar 2025 | 19 Sep 2021 / 1 Jan 2023 / 5 Mar 2025 | 19 Sep 2021 / 1 Jan 2023 / 9 Mar 2025 |
 | Parameter grid, 96 settings | .76 / .93 / .98 | .82 / .91 / .52 | 1.00 / .93 / 1.00 |
-| Found in a random half of the accounts | .54 / .62 / .76 | .54 / .62 / .75 | .69 / .50 / **.86** |
-| Found in both halves | .10 / .30 / .56 | .10 / .28 / .54 | .38 / .14 / .72 |
-| Block bootstrap, within 30 days | .97 / .87 / 1.00 | .97 / .86 / 1.00 | .98 / .86 / 1.00 |
-| Recovery of a true break | .97 / .86 / 1.00 | .97 / .88 / 1.00 | .99 / .88 / 1.00 |
+| Found in a random half of the accounts | .54 / .62 / .76 | .54 / .62 / .75 | .69 / .53 / **.84** |
+| Found in both halves | .10 / .30 / .56 | .10 / .28 / .54 | .38 / .14 / .69 |
+| Block bootstrap, within 30 days | .97 / .87 / 1.00 | .97 / .86 / 1.00 | .98 / .87 / 1.00 |
+| Recovery of a true break | .97 / .86 / 1.00 | .97 / .88 / 1.00 | .99 / .89 / 1.00 |
 | Series without a break: at least one false / three or more | .89 / .42 | .87 / .39 | .89 / .44 |
 
 - The three dates do not change. T3 now meets the threshold fixed in advance (80% of split-halves); T1 and T2 do not.
 - T1 is still on the first date the 38-week segment allows, and moves to 11 July 2021 with shorter segments.
 - The false-break rate is as high as before, so a retained breakpoint is still weak evidence by itself.
-- With shorter segments the recovery still has two steps, 15 December 2024 and 6 April 2025.
+- With shorter segments the recovery still has two steps, 15 December 2024 and 6 April 2025 (12 weeks; the first is 22 December 2024 with 25 weeks).
 
 ### Politicians against comparison Pages, weekly views, own posts
 
@@ -137,12 +139,24 @@ Change in the gap at each Meta date (Newey-West p):
 | European expansion, Oct 2021 | -43% (p < .001) | -47% (p < .001) |
 | Global implementation, Jul 2022 | -22% (p = .19) | -23% (p = .16) |
 | Engagement de-emphasis, Apr 2023 | -1% (p = .96) | -6% (p = .69) |
-| User controls, Sep 2024 | +3% (p = .82) | +11% (p = .39) |
+| User controls, Sep 2024 | +3% (p = .82) | +11% (p = .40) |
 | Reversal, Jan 2025 | +113% (p < .001) | +120% (p < .001) |
 
 - The picture is the same under both rules: politicians lose relative reach in 2021 and regain it in 2025.
 - February 2021 is still a significant fall at a date when Italy was not named. This is not yet the causal test, which uses accounts and the full window to November 2026.
 - Free breakpoints on the gap (own posts, new rule): 16 January 2022 [26 December 2021, 30 January 2022] and 16 February 2025 [2 February, 2 March 2025]. No interval covers a Meta date.
+
+### Effect of the nine accounts
+
+| Result, new rule | Without them | With them |
+| --- | --- | --- |
+| T1 / T2 / T3 | 19 Sep 2021 / 1 Jan 2023 / 9 Mar 2025 | the same |
+| Re-elected MPs, T2 vs T0 | -76.8% | -76.7% |
+| New MPs, T2 vs T0 | -51.3% | -51.6% |
+| Prominent politicians, T2 vs T0 | -59.3% | -59.4% |
+| T3 found in a random half of the accounts | .86 | .84 |
+| T2 found in a random half of the accounts | .50 | .53 |
+| Weekly gap at the Meta dates | -25, -47, -23, -6, +11, +120% | the same, rounded |
 
 ### Caution on reactions
 
