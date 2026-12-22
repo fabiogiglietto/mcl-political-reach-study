@@ -19,7 +19,8 @@
 # as the paper did, removes the most viewed posts. Here every post is kept in both
 # groups; a missing reaction, share or comment count is left out of that mean only.
 # The posts the paper removed for this reason are restored from its file from
-# before the cleaning. published_rule/ has the same files without all these posts.
+# before the cleaning, with the nine accounts it lost completely (roster column
+# "added"; their new readings are add_2020 and add_2025). published_rule/ has the same files without all these posts.
 #
 # Otherwise the paper's cleaning (notebooks/02_data_cleaning): views withheld below
 # 100 are imputed by group with the notebook's power-law ratio. Posts from the
@@ -71,10 +72,12 @@ POL <- plan(c("2020-01-05", "2021-01-03", "2025-09-01", "2026-01-01"), c("pol_20
             c(v3("pol_2020"), PAPER_POSTS, v3("pol_2025"), v3("pol_2026")))
 CMP <- plan(c("2020-01-05", "2021-01-03", "2025-11-30"), c("comp_2020", "comp_2021_25", "comp_forward"),
             c(v3("comp_2020"), file.path(COMP_DIR, "comparison_posts_IT.rds"), v3("comp_forward")))
-if (length(miss <- setdiff(c(POL$file, CMP$file, PAPER_WEEKLY, PAPER_RAW), Filter(file.exists, c(POL$file, CMP$file, PAPER_WEEKLY, PAPER_RAW)))))
+roster <- readRDS(file.path(V3_ROOT, "roster.rds"))
+ADDED <- if ("added" %in% names(roster$pol)) as.character(roster$pol$id[roster$pol$added]) else character(0)
+EXTRA <- if (length(ADDED)) c(pol_2020 = v3("add_2020"), pol_2025 = v3("add_2025"))      # their part of two readings
+if (length(miss <- setdiff(c(POL$file, CMP$file, PAPER_WEEKLY, PAPER_RAW, EXTRA), Filter(file.exists, c(POL$file, CMP$file, PAPER_WEEKLY, PAPER_RAW, EXTRA)))))
   stop("not collected yet, or moved: ", paste(miss, collapse = ", "),
        ". To join only 2020-2025, set WIN_END <- \"2025-11-29\"")
-roster <- readRDS(file.path(V3_ROOT, "roster.rds"))
 
 # --- Helpers ------------------------------------------------------------------------
 STATS <- c("statistics.views", "statistics.reaction_count", "statistics.share_count", "statistics.comment_count")
@@ -128,7 +131,11 @@ paper <- read_part(POL[POL$src == "paper", ], extra = c("week", "main_list", "vi
 stopifnot("the paper's weeks are not Sunday weeks of its dates" = all(as.Date(paper$week) == wk_of(paper$date)),
           "the paper's file has missing views" = !anyNA(paper$statistics.views))
 paper$week <- NULL; paper$main_list <- as.character(paper$main_list)
-new <- lapply(which(POL$src != "paper"), function(i) read_part(POL[i, ])); names(new) <- POL$src[POL$src != "paper"]
+new <- lapply(which(POL$src != "paper"), function(i) { p <- POL[i, ]; x <- read_part(p)
+  if (!p$src %in% names(EXTRA)) return(x)
+  p$file <- EXTRA[[p$src]]; y <- read_part(p)
+  if (any(x$surface.id %in% ADDED) || !all(y$surface.id %in% ADDED)) stop(p$src, ": the added accounts are not where they should be")
+  bind_rows(x, y) }); names(new) <- POL$src[POL$src != "paper"]
 
 # Same posts read twice, September 2025 on: dates must agree, views should
 o <- paper[paper$date >= POL$from[POL$src == "pol_2025"], ]; n25 <- new$pol_2025
@@ -146,7 +153,7 @@ raw <- bind_rows(lapply(names(new), function(s) in_part(new[[s]], POL[POL$src ==
 rm(new); invisible(gc())
 raw$main_list <- roster$pol$main_list[match(raw$surface.id, as.character(roster$pol$id))]
 if (anyNA(raw$main_list)) stop("new posts from accounts outside the roster")
-raw$restored <- FALSE
+raw$restored <- raw$surface.id %in% ADDED                                  # not in the paper's sample
 paper_ids <- paper$id
 paper <- in_part(paper, POL[POL$src == "paper", ]); paper$restored <- FALSE
 
@@ -165,7 +172,7 @@ say("\nPosts the paper removed for missing counts: ", nrow(old), " (", sum(compl
 old <- in_part(old, POL[POL$src == "paper", ])
 old$main_list <- roster$pol$main_list[match(old$surface.id, as.character(roster$pol$id))]
 say("  accounts not in the roster, left out: ", sum(is.na(old$main_list)), " posts"); old <- old[!is.na(old$main_list), ]
-say("  restored, up to ", format(POL$to[POL$src == "paper"]), ": ", nrow(old))
+say("  restored, up to ", format(POL$to[POL$src == "paper"]), ": ", nrow(old), ", of which ", sum(old$surface.id %in% ADDED), " from ", length(ADDED), " added accounts")
 raw <- bind_rows(raw, old); rm(old, paper_ids); invisible(gc())
 raw$views_imputed <- is.na(raw$statistics.views)
 bad <- !complete.cases(raw[STATS[-1]])
