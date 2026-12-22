@@ -58,7 +58,7 @@ data <- load_latest_dataset("weekly_aggregation")
 # Run breakpoint analysis
 results <- run_breakpoint_analysis(
   data = weekly_data,
-  discovery_group = "MPs_reelected",
+  discovery_group = "MPs_Reelected",
   metrics = c("avg_views", "avg_reactions", "avg_shares", "avg_comments")
 )
 
@@ -104,5 +104,5 @@ Choose one of these paths:
 ## Version
 
 - **utils.R**: Version 1.0.0
-- **breakpoint_functions.R**: Version 1.0.0
-- **Last updated**: 2026-01-04
+- **breakpoint_functions.R**: Version 1.1.0 (2026-12-22: same settings, clustering, selection and validation rules as notebook 05; checked by `mock/run_mock_breakpoint_functions.R`)
+- **Last updated**: 2026-12-22

@@ -35,37 +35,43 @@ We use a rigorous cross-algorithm validation approach to identify structural bre
 
 #### Step 1: Detection
 Run two complementary algorithms on four engagement metrics:
-- **Bai-Perron** structural break detection
-- **PELT** (Pruned Exact Linear Time) changepoint detection
+- **Bai-Perron** (`strucchange::breakpoints`): shifts in the mean, minimum segment 15% of the series (h = 0.15), at most 3 breaks, number chosen by BIC
+- **PELT** (Pruned Exact Linear Time, `changepoint::cpt.meanvar`): changes in mean and variance, BIC penalty, no cap on the number
 - Metrics: views, reactions, shares, comments
 
-This produces up to 8 independent signals per algorithm.
+This runs 8 detections (4 metrics × 2 algorithms). Each can return several dates, and the metrics are correlated, so the dates are not independent signals.
+
+A detected date is the last week before the change. With h = 0.15 on the paper's 256 weeks, Bai-Perron can only place breaks between 19 September 2021 and 2 March 2025.
 
 #### Step 2: Clustering
-Group detected dates within a 30-day tolerance window:
+Group detected dates by single linkage: a new cluster starts when a date is more than 30 days after the previous one, so a cluster can span more than 30 days.
 - Calculate consensus date (cluster median)
 - Record detection spread (date range)
-- Count number of detections per cluster
+- Count number of detections per cluster (this can exceed 8, because one metric can contribute several dates)
 
 #### Step 3: Cross-Validation
 Retain only breakpoints detected by **BOTH** algorithms:
 - Ensures statistical robustness across methodologies
 - Filters out method-specific artifacts
-- Results in high-confidence breakpoints
+- Agreement does not by itself make a date reliable: see the reliability tests in `breakpoint_sensitivity.R` and `RESULTS_IT.md`
 
 #### Step 4: Model Selection
 When ≥3 cross-validated breakpoints exist:
 - **T₁:** First chronological (Policy Implementation)
 - **T₃:** First after September 2024 OR last chronological (Reversal)
-- **T₂:** Among remaining, select strongest evidence (most detections)
+- **T₂:** Among those between T₁ and T₃, the one with most detections; ties go to the earlier date
+
+With two cross-validated breakpoints, T₁ and T₃ are assigned and there is no T₂; with one, only T₁.
 
 ### Strength Classification
 
 | Strength | Detection Count | Description |
 |----------|-----------------|-------------|
-| MODERATE | 3-4 | Detected but limited consensus |
-| STRONG | 5-7 | Clear detection by both algorithms |
-| VERY STRONG | 8+ | Maximum consensus across methods |
+| MODERATE | 2-3 | Found by both algorithms, few detections |
+| STRONG | 4-5 | Found by both algorithms |
+| VERY STRONG | 6+ | Found by both algorithms, many detections |
+
+Clusters found by only one algorithm are not used, whatever their count.
 
 ---
 
@@ -144,10 +150,7 @@ Deviation from this pattern (e.g., extremists showing DOWN → DOWN → DOWN) in
 
 ### Validation Criteria
 
-A group validates the discovered breakpoints if:
-1. Kruskal-Wallis test is significant (p < 0.05)
-2. Phase transitions show the expected directional pattern
-3. Key phase comparisons (0→1, 2→3) are significant in pairwise tests
+A group validates the discovered breakpoints if its mean views fall at T₁ (first transition) and rise at T₃ (last transition). The Kruskal-Wallis and Dunn tests are reported next to this and are not part of the criterion.
 
 ---
 

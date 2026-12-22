@@ -4,13 +4,16 @@
 # =============================================================================
 # 
 # Functions for structural breakpoint detection using Bai-Perron and PELT.
-# Source this file for breakpoint analysis notebooks.
+# Same procedure and settings as notebooks/05_breakpoint_analysis.ipynb, which
+# produced the published dates (aligned 2026-12-22, version 1.1.0; checked by
+# mock/run_mock_breakpoint_functions.R). For the validity and reliability tests
+# of these settings see breakpoint_sensitivity.R.
 #
 # Usage: source("scripts/breakpoint_functions.R")
 # =============================================================================
 
 # Load required packages
-required_packages <- c("strucchange", "changepoint", "tidyverse", "lubridate")
+required_packages <- c("strucchange", "changepoint", "dplyr")
 for (pkg in required_packages) {
   if (!require(pkg, character.only = TRUE, quietly = TRUE)) {
     # Install using Meta SRE method
@@ -31,11 +34,11 @@ for (pkg in required_packages) {
 #' @param metric Column name for the metric to analyze
 #' @param date_col Column name for date/week
 #' @param h Minimum segment length as proportion (default: 0.15)
-#' @param breaks Maximum number of breaks (default: 5)
+#' @param breaks Maximum number of breaks (default: 3); the number is chosen by BIC
 #' @return List with breakpoints and diagnostics
 #' @examples
 #' bp <- run_bai_perron(weekly_data, "avg_views", "week")
-run_bai_perron <- function(data, metric, date_col = "week", h = 0.15, breaks = 5) {
+run_bai_perron <- function(data, metric, date_col = "week", h = 0.15, breaks = 3) {
   # Ensure data is sorted by date
   data <- data %>% arrange(.data[[date_col]])
   
@@ -93,18 +96,18 @@ run_bai_perron <- function(data, metric, date_col = "week", h = 0.15, breaks = 5
 # PELT CHANGEPOINT DETECTION
 # =============================================================================
 
-#' Run PELT changepoint detection
+#' Run PELT changepoint detection (change in mean and variance)
 #' 
 #' @param data Data frame with time series
 #' @param metric Column name for the metric to analyze
 #' @param date_col Column name for date/week
-#' @param penalty Penalty method (default: "MBIC")
+#' @param penalty Penalty method (default: "BIC")
 #' @param test.stat Test statistic type (default: "Normal")
 #' @return List with changepoints and diagnostics
 #' @examples
 #' cp <- run_pelt(weekly_data, "avg_views", "week")
 run_pelt <- function(data, metric, date_col = "week", 
-                     penalty = "MBIC", test.stat = "Normal") {
+                     penalty = "BIC", test.stat = "Normal") {
   # Ensure data is sorted by date
   data <- data %>% arrange(.data[[date_col]])
   
@@ -123,7 +126,7 @@ run_pelt <- function(data, metric, date_col = "week",
   
   # Run PELT
   tryCatch({
-    cpt <- cpt.mean(
+    cpt <- cpt.meanvar(
       ts_data, 
       method = "PELT", 
       penalty = penalty,
@@ -225,35 +228,25 @@ run_multi_metric_detection <- function(data,
 # CLUSTERING AND VALIDATION FUNCTIONS
 # =============================================================================
 
-#' Cluster detected breakpoints within a tolerance window
+#' Cluster detected breakpoints (single linkage)
+#' 
+#' A new cluster starts when a date is more than tolerance_days after the
+#' previous one, so a chain of close dates can span more than tolerance_days.
+#' n_detections counts dates, not metrics: one metric can contribute several,
+#' so it can exceed 8.
 #' 
 #' @param all_breakpoints Data frame with date, method, metric columns
-#' @param tolerance_days Days within which to cluster breakpoints (default: 30)
+#' @param tolerance_days Largest gap between neighbouring dates of a cluster (default: 30)
 #' @return Data frame with clustered breakpoints
 cluster_breakpoints <- function(all_breakpoints, tolerance_days = 30) {
   if (nrow(all_breakpoints) == 0) {
     return(tibble())
   }
   
-  # Sort by date
   all_breakpoints <- all_breakpoints %>%
+    mutate(date = as.Date(date)) %>%
     arrange(date) %>%
-    mutate(cluster = NA_integer_)
-  
-  # Assign clusters
-  current_cluster <- 1
-  cluster_end <- all_breakpoints$date[1] + days(tolerance_days)
-  all_breakpoints$cluster[1] <- current_cluster
-  
-  for (i in 2:nrow(all_breakpoints)) {
-    if (all_breakpoints$date[i] <= cluster_end) {
-      all_breakpoints$cluster[i] <- current_cluster
-    } else {
-      current_cluster <- current_cluster + 1
-      cluster_end <- all_breakpoints$date[i] + days(tolerance_days)
-      all_breakpoints$cluster[i] <- current_cluster
-    }
-  }
+    mutate(cluster = cumsum(c(1, diff(date) > tolerance_days)))
   
   # Summarize clusters
   cluster_summary <- all_breakpoints %>%
@@ -272,9 +265,10 @@ cluster_breakpoints <- function(all_breakpoints, tolerance_days = 30) {
     ) %>%
     mutate(
       strength = case_when(
-        n_detections >= 8 ~ "VERY STRONG",
-        n_detections >= 5 ~ "STRONG",
-        n_detections >= 3 ~ "MODERATE",
+        n_methods >= 2 & n_detections >= 6 ~ "VERY STRONG",
+        n_methods >= 2 & n_detections >= 4 ~ "STRONG",
+        n_methods >= 2 ~ "MODERATE",
+        n_detections >= 4 ~ "Single-Algo (Many)",
         TRUE ~ "WEAK"
       )
     ) %>%
@@ -305,6 +299,10 @@ cross_validate_breakpoints <- function(cluster_summary, min_methods = 2) {
 
 #' Select final breakpoints for three-breakpoint model
 #' 
+#' Three or more: T1 first; T3 first on or after the cutoff, else the last;
+#' T2 the one strictly between them with most detections, ties to the earlier.
+#' Two: T1 and T3. One: T1 only.
+#' 
 #' @param cross_validated Data frame with cross-validated breakpoints
 #' @param reversal_cutoff Date after which to search for reversal (default: 2024-09-01)
 #' @return Named list with T1, T2, T3 breakpoints
@@ -323,36 +321,23 @@ select_final_breakpoints <- function(cross_validated,
   T1 <- cv$consensus_date[1]
   T1_info <- cv[1, ]
   
-  # T3: First breakpoint after reversal cutoff, or last if none after cutoff
-  post_cutoff <- cv %>% filter(consensus_date >= reversal_cutoff)
+  T2 <- T3 <- T2_info <- T3_info <- NULL
   
-  if (nrow(post_cutoff) > 0) {
-    T3 <- post_cutoff$consensus_date[1]
-    T3_info <- post_cutoff[1, ]
-  } else if (nrow(cv) >= 2) {
-    T3 <- cv$consensus_date[nrow(cv)]
-    T3_info <- cv[nrow(cv), ]
-  } else {
-    T3 <- NULL
-    T3_info <- NULL
+  if (nrow(cv) == 2) {
+    T3_info <- cv[2, ]
+  } else if (nrow(cv) >= 3) {
+    # T3: first breakpoint on or after the cutoff, or the last if there is none
+    post_cutoff <- cv %>% filter(consensus_date >= reversal_cutoff)
+    T3_info <- if (nrow(post_cutoff) > 0) post_cutoff[1, ] else cv[nrow(cv), ]
+    
+    # T2: strongest strictly between T1 and T3
+    middle <- cv %>%
+      filter(consensus_date > T1, consensus_date < T3_info$consensus_date) %>%
+      arrange(desc(n_detections), consensus_date)
+    if (nrow(middle) > 0) T2_info <- middle[1, ]
   }
-  
-  # T2: Among remaining intermediate breakpoints, select strongest
-  remaining <- cv %>%
-    filter(
-      consensus_date != T1,
-      is.null(T3) | consensus_date != T3
-    )
-  
-  if (nrow(remaining) > 0) {
-    # Select by strength (most detections)
-    T2_idx <- which.max(remaining$n_detections)
-    T2 <- remaining$consensus_date[T2_idx]
-    T2_info <- remaining[T2_idx, ]
-  } else {
-    T2 <- NULL
-    T2_info <- NULL
-  }
+  if (!is.null(T3_info)) T3 <- T3_info$consensus_date
+  if (!is.null(T2_info)) T2 <- T2_info$consensus_date
   
   # Build result
   result <- list(
@@ -398,6 +383,10 @@ select_final_breakpoints <- function(cross_validated,
 
 #' Validate breakpoints across multiple groups
 #' 
+#' As in notebook 05: a group validates if its mean falls at T1 (first
+#' transition) and rises at T3 (last transition). The Kruskal-Wallis test is
+#' reported next to it and is not part of the criterion.
+#' 
 #' @param data Data frame with weekly aggregation for all groups
 #' @param breakpoints Named list with T1, T2, T3 from select_final_breakpoints
 #' @param group_col Column name for group
@@ -410,8 +399,8 @@ validate_breakpoints_across_groups <- function(data, breakpoints,
   
   # Extract breakpoint dates
   T1 <- breakpoints$T1$date
-  T2 <- if (!is.null(breakpoints$T2)) breakpoints$T2$date else as.Date("9999-12-31")
   T3 <- if (!is.null(breakpoints$T3)) breakpoints$T3$date else as.Date("9999-12-31")
+  T2 <- if (!is.null(breakpoints$T2)) breakpoints$T2$date else T3   # no T2: T1 to T3 is one phase
   
   # Assign phases to data
   data_phased <- data %>%
@@ -440,13 +429,11 @@ validate_breakpoints_across_groups <- function(data, breakpoints,
       ) %>%
       arrange(phase)
     
-    # Determine directional pattern
-    if (nrow(phase_means) >= 3) {
-      transitions <- diff(phase_means$mean_val)
-      pattern <- paste(ifelse(transitions < 0, "DOWN", "UP"), collapse = " → ")
-    } else {
-      pattern <- "insufficient phases"
-    }
+    # Direction of each transition
+    directions <- ifelse(diff(phase_means$mean_val) > 0, "UP", "DOWN")
+    pattern <- paste(directions, collapse = " ")
+    T1_correct <- length(directions) >= 1 && directions[1] == "DOWN"
+    T3_correct <- length(directions) >= 1 && directions[length(directions)] == "UP"
     
     # Run Kruskal-Wallis test
     kw_test <- tryCatch({
@@ -455,19 +442,14 @@ validate_breakpoints_across_groups <- function(data, breakpoints,
       list(p.value = NA, statistic = NA)
     })
     
-    # Determine if validated
-    expected_pattern <- "DOWN → DOWN → UP"
-    validated <- pattern == expected_pattern && 
-      !is.na(kw_test$p.value) && kw_test$p.value < 0.05
-    
     results <- bind_rows(results, tibble(
       group = g,
       pattern = pattern,
-      expected_pattern = expected_pattern,
-      pattern_matches = pattern == expected_pattern,
+      T1_correct = T1_correct,
+      T3_correct = T3_correct,
       kw_statistic = kw_test$statistic,
       kw_pvalue = kw_test$p.value,
-      validated = validated
+      validated = T1_correct && T3_correct
     ))
   }
   
@@ -559,7 +541,7 @@ run_breakpoint_analysis <- function(data,
 # =============================================================================
 
 cat("Loaded breakpoint_functions.R - Meta Political Content Policy Analysis\n")
-cat("Version: 1.0.0\n")
+cat("Version: 1.1.0\n")
 cat("Available functions:\n")
 cat("  - run_bai_perron(): Bai-Perron structural break detection\n")
 cat("  - run_pelt(): PELT changepoint detection\n")
