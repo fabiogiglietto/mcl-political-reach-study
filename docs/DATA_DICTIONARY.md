@@ -199,7 +199,7 @@ Comprehensive account metadata extracted from posts and MCL API queries.
 | Code | Meaning | Handling |
 |------|---------|----------|
 | `NA` (views) | Censored (≤100) or unavailable | Imputed with group-specific method |
-| `NA` (engagement) | Missing engagement data | Row removed from analysis |
+| `NA` (engagement) | Missing engagement data; for reactions, mostly posts with 10,000 or more | Published paper: row removed. Version 3: row kept, left out of that metric only (`plan_it_v3.md`) |
 | `NA` (surface.id) | Missing for stories content type | Fallback to post_owner.id |
 
 ---

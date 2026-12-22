@@ -90,8 +90,12 @@ Meta never confirmed Italian dates. Audience interest in politics may have chang
 
 **22 December 2026, comparison group final.** Both coders coded all 50 audit Pages as not political: agreement 100%, Cohen's kappa undefined because only one category was used. No Page is dropped; the comparison group is the 187 Pages.
 
-**22 December 2026, cleaning rule added before any account-level result was computed: comparison posts without a reaction count are removed.**
+**22 December 2026, rule for posts with missing counts, changed before any account-level result was computed: they are kept in both groups.**
 
-- **Why:** the paper removes politicians' posts with missing reactions, shares or comments. The comparison posts had not been filtered this way. Only reactions are ever missing. Own posts affected: comparison Pages 6.2% in 2020 and 6.1% in 2021-2025 (17,323 posts, 3,296 of them from one Page); politicians 2.0% in 2020 and 1.3% in September-December 2025.
-- **Now:** both groups follow the paper's rule in all analyses. The weekly comparison of 2021-2025, already seen without this filter, is run again with it, and both versions are reported.
-- **Check:** test A is repeated with these posts kept. The verdict stays on the filtered data. If H1, H2 or the size rule holds in one version and not in the other, the paper says so.
+- **First version, same day, withdrawn:** comparison posts without a reaction count were to be removed, as the paper does for politicians. No result was computed with it.
+- **What we found:** the count is missing mostly from the most popular posts. Of 2,114 politicians' posts with more than 10,500 reactions in the December 2025 data, 69% came back without a count in December 2026; up to 5,000 reactions, 0.2%. The number of posts falls sharply at exactly 10,000. The same request can return the count one time and not the next. Meta does not document this (ticket PPX-2158, filed the same day).
+- **Why the rule matters:** removing these posts removes the most viewed ones, unevenly over time. In the comparison Pages they are 5% of posts and 30% of views.
+- **Now:** a post with a missing reaction, share or comment count is kept in both groups. It is left out of the mean of the missing metric only. The posts the paper removed for this reason are restored from its file from before the cleaning (`join_v3.R`).
+- **Reactions** remain biased whatever the rule, because the largest counts are the ones missing. Results on reactions are reported with this caution.
+- **Checks:** the weekly comparison and the breakpoint tests are run under both rules, and test A is repeated with the paper's rule in both groups. The verdict stays on the new rule. If H1, H2 or the size rule holds in one version and not in the other, the paper says so.
+- **Already known when deciding:** for re-elected MPs, the new rule makes the first fall in views larger (about -57% instead of -51%) and the recovery smaller (about +124% instead of +135%).
