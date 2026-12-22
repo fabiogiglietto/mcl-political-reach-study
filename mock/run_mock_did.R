@@ -1,20 +1,20 @@
 # Offline test of did_account.R on simulated posts: an effect that should be
 # found, a null, and a steady decline with no policy effect (pre-trend).
-# Run from the repository root:  Rscript mock/run_mock_did.R [effect|window|null|trend]
-# Without an argument the four parts run in parallel, two threads each.
+# Run from the repository root:  Rscript mock/run_mock_did.R [effect|window|null|trend|language]
+# Without an argument the five parts run in parallel, one thread each.
 # Writes only under a temporary directory.
 .libPaths(c("~/R/lib", .libPaths()))
-PART <- commandArgs(trailingOnly = TRUE)[1]; PARTS <- c("effect", "window", "null", "trend")
+PART <- commandArgs(trailingOnly = TRUE)[1]; PARTS <- c("effect", "window", "null", "trend", "language")
 if (is.na(PART)) {
   logs <- file.path(tempdir(), paste0(PARTS, ".log"))
   st <- unlist(parallel::mclapply(seq_along(PARTS), function(i)
-    system2("Rscript", c("mock/run_mock_did.R", PARTS[i]), stdout = logs[i], stderr = logs[i]), mc.cores = 4))
+    system2("Rscript", c("mock/run_mock_did.R", PARTS[i]), stdout = logs[i], stderr = logs[i]), mc.cores = 5))
   for (l in logs) cat(grep("^(PASS|FAIL|Error|####)", readLines(l), value = TRUE), sep = "\n")
   if (any(st != 0)) { cat("\nFAILED:", PARTS[st != 0], "\n"); quit(status = 1) }
-  cat("\nAll four parts passed\n"); quit(status = 0)
+  cat("\nAll five parts passed\n"); quit(status = 0)
 }
 stopifnot(PART %in% PARTS)
-suppressMessages({library(dplyr); library(fixest)}); setFixest_nthreads(2)
+suppressMessages({library(dplyr); library(fixest)}); setFixest_nthreads(1)
 check <- function(cond, what) { cat(if (isTRUE(cond)) "PASS" else "FAIL", "-", what, "\n"); if (!isTRUE(cond)) quit(status = 1) }
 u <- parse("scripts/utils.R")                    # only the two imputation functions
 for (e in u) if (is.call(e) && identical(e[[1]], as.name("<-")) &&
@@ -22,7 +22,7 @@ for (e in u) if (is.call(e) && identical(e[[1]], as.name("<-")) &&
 dir <- tempfile("did"); dir.create(dir); FIG_DIR <- dir
 weeks <- seq(as.Date("2020-01-05"), as.Date("2026-11-22"), by = 7)
 FAM6 <- c("sport", "music", "screen", "brand", "culture", "entertainment")
-sim <- function(gap, seed) {                     # gap(week) = politicians' log deviation from the Pages
+sim <- function(gap, seed, en_growth = 1) {                     # gap(week) = politicians' log deviation from the Pages
   set.seed(seed); n <- length(weeks)
   shock <- cumsum(rnorm(n, 0, .04))              # platform-wide, hits both groups
   mk <- function(g, K, off, dev) { x <- expand.grid(k = seq_len(K), t = seq_len(n), p = 1:2)
@@ -38,7 +38,11 @@ sim <- function(gap, seed) {                     # gap(week) = politicians' log 
   saveRDS(data.frame(week = p$week, main_list = p$g, surface.id = p$sid, post_owner.id = p$own, statistics.views = p$v),
           file.path(dir, "cleaned_posts_mock.rds"))
   q <- mk("page", 72, 0, 0 * dv)
-  saveRDS(data.frame(ct = as.POSIXct(q$week + 2, tz = "UTC") + 3600, surface.id = q$sid, post_owner.id = q$own, statistics.views = q$v),
+  EN <- as.integer(sub("page", "", q$sid)) <= 8     # 8 of 72 Pages write in English
+  q$v <- ifelse(EN & q$week >= as.Date("2025-01-05"), q$v * en_growth, q$v)
+  txt <- ifelse(EN, "Thank you to all of the fans who came to the show with us this evening https://x.it/di",
+                "Grazie a tutti per la splendida serata, il concerto di ieri è stato anche più bello del previsto #the")
+  saveRDS(data.frame(text = txt, ct = as.POSIXct(q$week + 2, tz = "UTC") + 3600, surface.id = q$sid, post_owner.id = q$own, statistics.views = q$v),
           file.path(dir, "comparison_posts_IT.rds"))
   id <- paste0("page", 1:72)
   saveRDS(list(pages = data.frame(id = id, username = toupper(id), page_transparency.has_run_political_ads = 1:72 %% 6 == 0)),
@@ -85,5 +89,16 @@ sim(function(w) -.0035 * pmin(as.numeric(w - weeks[1]) / 7, 261) + .5 * (w >= as
 check(did$h1[["p"]] < .05 && did$h2[["p"]] < .05 && !did$checks[["size_rule"]] && did$verdict != "A HOLDS", "the size rule catches a pre-trend although H1 and H2 look significant")
 check(!did$old_rule && did$pretrend_p < .05, "the replaced significance rule is still reported")
 check(did$breakdown$breakdown_M[2] < 1, "H1 does not survive a violation as large as the pre-trend")
+}
+if (PART == "language") {
+cat("\n######## 4. as 1, but the English Pages triple their views at the reversal\n")
+sim(function(w) log(.65) * pol_per(w) + camp(w), 1, en_growth = 3); N_PERM <- 9L; source("did_account.R"); it <- did$robustness[did$robustness$spec == "Italian-language Pages only", ]
+z <- readRDS(file.path(dir, "comparison_posts_IT.rds")); z <- z[z$post_owner.id == z$surface.id & as.Date(z$ct) < as.Date("2021-10-10"), ]
+n0 <- table(factor(z$surface.id, id <- paste0("page", 1:72)))         # late entrants have no posts to judge
+want <- setNames(ifelse(n0 < 20, "unknown", ifelse(1:72 <= 8, "other", "Italian")), id)
+print(table(want)); check(all(as.character(want[meta$id]) == meta$language), "every Page gets its language, late entrants are unknown")
+check(it$n_comp == sum(want == "Italian") && it$n_pol == did$main$n_pol, "the check keeps the Italian Pages only and drops no politician")
+check(abs(it$e2 + log(.65)) < abs(did$main$e2 + log(.65)) && abs(it$e2 + log(.65)) < .12, "it removes the bias from the English Pages' growth")
+check(did$italian[["holds"]] == 1, "H1, H2 and the size rule are reported for the Italian Pages")
 }
 cat("\nPart", PART, "passed\n")

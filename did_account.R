@@ -27,7 +27,7 @@
 # Inputs set in an earlier cell (as for estimand_account.R): WEEKLY_FILE (the
 # cleaned_posts file sits beside it), COMP_FILE (comparison_posts_IT.rds beside
 # it, pages.rds beside or one folder up), RANK_USERNAMES and RANK_FAMILY for
-# the family test. scripts/utils.R's imputation functions must be defined.
+# the family test. page_language.R must be in the same folder. scripts/utils.R's imputation functions must be defined.
 # Optional: DROP_IDS (Pages both coders flagged), N_PERM, FIG_DIR, OUT_FILE.
 # =============================================================================
 suppressMessages({library(dplyr); library(fixest); library(ggplot2)})
@@ -42,6 +42,8 @@ stopifnot("WEEKLY_FILE missing" = exists("WEEKLY_FILE") && file.exists(WEEKLY_FI
           "imputation functions missing: source scripts/utils.R first" =
             exists("impute_views") && exists("calculate_imputation_params"))
 say <- function(...) cat(..., "\n", sep = "")
+
+source("page_language.R")
 
 # --- Fixed in advance ----------------------------------------------------------
 POLICY <- as.Date("2021-10-10"); REVERSAL <- as.Date("2025-01-05")
@@ -82,12 +84,16 @@ cp <- cp[!as.character(cp$surface.id) %in% DROP_IDS, ]
 cp$main_list <- "Comparison"                                             # imputed on all posts, as in the paper
 cp$v <- impute_views(cp$statistics.views, cp$main_list, calculate_imputation_params(cp, group_col = "main_list"))
 cp <- cp[!is.na(cp$post_owner.id) & cp$post_owner.id == cp$surface.id, ]
+if (!"text" %in% names(cp)) stop("comparison posts lack text: needed for the Italian-only check")
+b <- as.Date(cp$ct, tz = "UTC") < POLICY
+lang <- page_language(cp$surface.id[b], cp$text[b])                      # own posts before the policy, whatever WIN is
 comp <- to_weeks(cp$surface.id, wk_of(as.Date(cp$ct, tz = "UTC")), cp$v, "Comparison")
 rm(cp); invisible(gc())
 stopifnot("an account is in both groups" = !any(comp$id %in% pol$id))
 
 pf <- c(file.path(cdir, "pages.rds"), file.path(dirname(cdir), "pages.rds")); pf <- pf[file.exists(pf)][1]
 meta <- tibble(id = unique(comp$id), family = NA_character_, ads = NA)
+meta$language <- lang$language[match(meta$id, lang$id)]; meta$language[is.na(meta$language)] <- "unknown"
 if (!is.na(pf)) {
   pg <- readRDS(pf)$pages; i <- match(meta$id, as.character(pg$id))
   if ("page_transparency.has_run_political_ads" %in% names(pg)) meta$ads <- as.logical(pg$page_transparency.has_run_political_ads)[i]
@@ -144,12 +150,15 @@ net <- lin(m0, c(b_post = 1))
 say("After the reversal against the baseline: ", pct(net[["est"]]), " ", ci(net), " (whether the loss was recovered)")
 all3 <- cover$id[cover$base & cover$policy & cover$post]
 say("\nRobustness")
+IT_IDS <- meta$id[meta$language == "Italian"]
+say("Main language of the Pages: ", paste(names(table(meta$language)), table(meta$language), collapse = ", "))
 rob <- list(row_of("active in all three periods", prep(filter(X, id %in% all3))),
   row_of("account-weeks unweighted", X, weights = FALSE),
   row_of("no campaign terms", X, events = FALSE),
   row_of("campaign weeks removed", prep(filter(X, is.na(ev_name(week))))),
   row_of("to 4 Oct 2025 (before the EU ads stop)", prep(filter(X, week < EU_ADS))),
   if (any(!is.na(meta$ads))) row_of("without Pages with political ads", prep(filter(X, pol == 1 | id %in% meta$id[meta$ads %in% FALSE]))),
+  if (sum(meta$language == "Italian") > 1) row_of("Italian-language Pages only", prep(filter(X, pol == 1 | id %in% IT_IDS))),
   row_of("baseline from January 2021 (paper's)", prep(filter(X, week >= as.Date("2021-01-03")))))
 rob <- do.call(rbind, rob); show(rob)
 
@@ -200,7 +209,7 @@ fams <- names(which(table(meta$family) >= 5))
 if (length(fams) > 1) {
   say("\n4. Each non-political family against the other families")
   fam <- do.call(rbind, lapply(fams, function(f) row_of(f, prep(comp |> inner_join(meta, by = "id") |>
-           filter(!is.na(family)) |> mutate(pol = as.numeric(family == f)) |> select(-ads)))))
+           filter(!is.na(family)) |> mutate(pol = as.numeric(family == f)) |> select(-ads, -language)))))
   names(fam)[2:3] <- c("n_family", "n_others")
   fam$H1_holm <- signif(p.adjust(fam$H1_p, "holm"), 2); fam$H2_holm <- signif(p.adjust(fam$H2_p, "holm"), 2)
   show(fam)
@@ -269,6 +278,15 @@ if (!is.null(repl)) show(repl)
 # --- 8. Reading fixed in advance ------------------------------------------------------------------------
 size_ratio <- max(abs(plc$est)) / min(abs(h1[["est"]]), abs(h2[["est"]]))   # the size rule: must be below .5
 say("\nLargest placebo step as a share of the smaller of H1 and H2 (log scale): ", round(size_ratio, 2))
+# Italian-only check: reported beside the verdict, which stays on all Pages
+it_check <- NULL
+if (length(IT_IDS) > 1) {
+  z <- prep(filter(X, pol == 1 | id %in% IT_IDS)); m <- fit(z, c("b_policy", "b_post")); a <- lin(m, H$H1); b <- lin(m, H$H2)
+  r <- max(abs(placebo(z)$est)) / min(abs(a[["est"]]), abs(b[["est"]]))
+  it_check <- c(size_ratio = r, holds = as.numeric(a[["est"]] < 0 && a[["p"]] < .05 && b[["est"]] > 0 && b[["p"]] < .05 && r < .5))
+  say("Italian-language Pages only (", length(IT_IDS), "): placebo share ", round(r, 2), "; H1, H2 and size rule ",
+      if (it_check[["holds"]] == 1) "all hold" else "do not all hold")
+}
 H1_ok <- h1[["est"]] < 0 && h1[["p"]] < .05; H2_ok <- h2[["est"]] > 0 && h2[["p"]] < .05
 checks <- c(size_rule = size_ratio < .5, permutation = all(perm_p < .05))
 old_rule <- pre_p >= .05 && all(plc$p_holm >= .05)               # replaced 22 Dec 2026, still reported
@@ -288,6 +306,6 @@ g <- ggplot(es_tab, aes(mid, 100 * (exp(est) - 1))) +
        title = "Relative reach of re-elected MPs by quarter",
        caption = "Change from the reference (2020 where available), 95% CI, errors clustered by account.\nGrey: policy period. Dotted: Meta's first tests, February 2021 (Italy not named).")
 ggsave(file.path(FIG_DIR, "figC1_event_study_IT.png"), g, width = 8, height = 4.6, dpi = 200, bg = "white")
-did <- list(main = main, h1 = h1, h2 = h2, robustness = rob, event_study = es_tab, pretrend_p = pre_p, placebo = plc,
+did <- list(main = main, italian = it_check, languages = table(meta$language), h1 = h1, h2 = h2, robustness = rob, event_study = es_tab, pretrend_p = pre_p, placebo = plc,
             families = fam, permutation_p = perm_p, breakdown = bd, replications = repl, checks = checks, size_ratio = size_ratio, old_rule = old_rule, verdict = verdict)
 if (exists("OUT_FILE")) saveRDS(did, OUT_FILE)                         # aggregates only

@@ -81,3 +81,9 @@ Meta never confirmed Italian dates. Audience interest in politics may have chang
 - **Now:** test A fails if the largest placebo step in the baseline (absolute, log scale) is half or more of the smaller of the H1 and H2 effects. In the reading table, "the pre-trend or placebo tests fail" means this. The pre-trend and placebo p-values, and the outcome under the replaced rule, are still reported.
 - **Why:** in simulations with 280 politicians and 187 Pages, swings of about 10% shared by all politicians made the old rule fail in 97% of series with a real 35% loss; the size rule passed 93% of them. With no true effect, both passed 3% (about 30 series per case).
 - **Already known when deciding:** the weekly gap of 2021–2025 fell 28% in February 2021 and 40% in October 2021, a ratio of 0.64 on the log scale. If the account-level results look like that, Italy fails the new rule too.
+
+**22 December 2026, check added before any account-level result was computed: Italian-language Pages only.** While coding the audit, coder 1 noticed that 4 of the 50 Pages post in English. Their audience may be partly foreign, which makes them a weaker comparison, not a political one.
+
+- Language is not an audit criterion, and these Pages stay in the main comparison: the weekly results with them had already been seen.
+- Test A is repeated with Italian-language Pages only: at least half of the Page's own posts with a recognised language, from before 10 October 2021, are Italian (`page_language.R`; posts of 10 words or more; Pages with fewer than 20 such posts are "unknown" and left out of the check).
+- The verdict stays on all Pages. If H1, H2 or the size rule holds in one version and not in the other, the paper says so.
