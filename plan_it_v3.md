@@ -66,4 +66,13 @@ Meta never confirmed Italian dates. Audience interest in politics may have chang
 
 ## Changes after freezing
 
-None.
+**22 December 2026, test A, before any account-level result was computed.** Details the text above left open, fixed while writing `did_account.R` on simulated data:
+
+- "Every account has equal weight": rows weighted by 1 / (weeks of the account). Unweighted as a robustness row.
+- "Quarter": 13 weeks counted from 10 October 2021, so that the policy period is exactly 13 quarters. The first has 14 weeks, the last 8.
+- Event windows: elections as in `its_meta_dates.R`; referendums from 30 days before the vote to a week after (21 Aug – 28 Sep 2020, 9 May – 16 Jun 2025, 20 Feb – 30 Mar 2026); government crisis as above.
+- Placebo dates: 14 February 2021 (week of Meta's first tests) and every quarter start in the baseline except 10 January 2021, which the crisis term makes the same test. Holm-corrected.
+- "The checks pass": pre-trend p ≥ .05, no placebo date with Holm p < .05, and permutation p < .05 for H1 and H2. Family tests and breakdown values are reported, not part of the rule.
+- Rambachan-Roth bounds are computed directly, as a union of normal intervals (valid, but wider than those of the HonestDiD package, which the SRE lacks).
+
+**Open, to be decided before the data are analysed:** in simulations, swings of about 10% shared by all politicians make the pre-trend or placebo rule fail in nearly every series, also when a 35% loss is real. See the pull request.
