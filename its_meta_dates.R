@@ -142,7 +142,7 @@ cat("\n1b. Fit (BIC, lower is better), log scale, election dummies in every mode
 bic_tab <- sapply(METRICS, function(m) {
   y <- log(d[[m]]); o <- bp_explore(y, d$week, el)
   # a break at index i ends the old segment, so the new regime starts a week later
-  dd <- setNames(as.character(o$dates + 7), paste0("bp", seq_along(o$dates)))
+  dd <- setNames(as.character(o$dates + 7), sprintf("bp%d", seq_along(o$dates)))
   c(elections_only  = its_fit(y, d$week, character(0), el)$bic,
     meta_dates      = fits[[m]]$bic,
     paper_breaks    = its_fit(y, d$week, PAPER[[COUNTRY]], el)$bic,
