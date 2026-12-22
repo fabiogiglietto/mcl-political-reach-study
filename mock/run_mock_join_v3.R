@@ -58,7 +58,9 @@ pol <- readRDS(e$OUT[["posts"]]); w <- readRDS(e$OUT[["weekly"]]); cp <- readRDS
 expd <- cutd(P, "2020-01-05", "2026-11-28"); expd <- expd[!is.na(expd$statistics.reaction_count), ]
 expd <- expd[!(expd$surface.id == pid[4] & as.Date(expd$ct) >= "2025-09-01" & as.Date(expd$ct) <= "2025-12-31"), ]
 check(setequal(pol$id, expd$id) && !anyDuplicated(pol$id), "politicians: exactly the expected posts, each once")
-check(setequal(cp$id, cutd(C, "2020-01-05", "2026-11-28")$id) && !anyDuplicated(cp$id), "comparison: exactly the expected posts, each once")
+u <- readRDS(e$OUT[["uposts"]]); ce <- cutd(C, "2020-01-05", "2026-11-28")
+check(setequal(cp$id, ce$id[!is.na(ce$statistics.reaction_count)]) && !anyDuplicated(cp$id), "comparison: exactly the expected posts, without those that lack reactions")
+check(setequal(u$id, ce$id) && !anyDuplicated(u$id) && nrow(u) > nrow(cp), "comparison, unfiltered: every collected post once")
 i <- match(pol$id, P$id)
 src <- cut(pol$date, as.Date(c("2020-01-01", "2021-01-03", "2025-09-01", "2026-01-01", "2027-01-01")), c("pol_2020", "paper", "pol_2025", "pol_2026"), right = FALSE)
 check(all(as.character(src) == pol$source), "every day comes from the planned reading")
@@ -86,4 +88,8 @@ s <- new.env(parent = globalenv()); s$COUNTRY <- "IT"; s$WEEKLY_FILE <- e$OUT[["
 out <- capture.output(sys.source("its_meta_dates.R", envir = s))
 l <- grep("rebuilt vs used", out, value = TRUE); r <- as.numeric(regmatches(l, gregexpr("(?<=pol |comp )[0-9.e-]+", l, perl = TRUE))[[1]])
 check(grepl("weeks: 360", l) && all(r < 1e-9), "its_meta_dates.R runs on the joined files and rebuilds the same series")
+s <- new.env(parent = globalenv()); s$COUNTRY <- "IT"; s$WEEKLY_FILE <- e$OUT[["weekly"]]; s$COMP_FILE <- e$OUT[["uweekly"]]
+l <- grep("rebuilt vs used", capture.output(sys.source("its_meta_dates.R", envir = s)), value = TRUE)
+r <- as.numeric(regmatches(l, gregexpr("(?<=pol |comp )[0-9.e-]+", l, perl = TRUE))[[1]])
+check(grepl("weeks: 360", l) && all(r < 1e-9), "and on the unfiltered files")
 cat("\nAll checks passed\n")
