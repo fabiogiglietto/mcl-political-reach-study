@@ -1,15 +1,21 @@
 # =============================================================================
 # Italy, version 3: the collections of plan_it_v3.md, step "Data"
 #
-# Runs in the SRE (R), beside collect_v2.R. By default it makes FREE estimate
+# Runs in the SRE (R), beside collect_v2.R. By default it makes estimate
 # calls only. To spend budget, set RUN_SETS to the approved set(s) and
 # ESTIMATE_ONLY <- FALSE in an earlier line. Prints counts only.
 #
 #   pol_2020     politicians, 5 Jan 2020 - 2 Jan 2021
 #   comp_2020    comparison Pages, same period
-#   pol_forward  politicians, 1 Sep 2025 - 28 Nov 2026 (re-reads Sep-Nov 2025)
+#   pol_2025     politicians, 1 Sep - 31 Dec 2025 (re-reads Sep-Nov 2025)
+#   pol_2026     politicians, 1 Jan - 28 Nov 2026
 #   comp_forward comparison Pages, 30 Nov 2025 - 28 Nov 2026
 #   drift        politicians, 4 random weeks of 2021 - August 2025, read again
+#
+# Estimates of 22 December 2026 (rows): pol_2020 656,000; comp_2020 122,000;
+# pol_2025 241,000; pol_2026 665,000; comp_forward 71,000; drift 38,900. Total
+# 1.79M, 2.15M with the 20% margin, against 1M rows a week: three budget weeks.
+# One politician (656 posts in 2021-2025) is no longer in MCL and is left out.
 #
 # Politicians: the frozen roster of the December 2025 file, not today's lists.
 # =============================================================================
@@ -25,7 +31,8 @@ units <- function(unit, from, to) dplyr::tibble(unit = unit, start = utc(from), 
 roster_file <- file.path(V3_ROOT, "roster.rds")                             # account IDs and groups, stays in the SRE
 if (file.exists(roster_file)) roster <- readRDS(roster_file) else {
   p <- readRDS(POL_FILE)
-  roster <- list(pol = unique(data.frame(id = as.character(p$surface.id), main_list = as.character(p$main_list))),
+  p <- data.frame(id = as.character(p$surface.id), main_list = as.character(p$main_list))
+  roster <- list(pol = dplyr::count(p, id, main_list, name = "posts_2021_25"),
                  comp = unique(as.character(readRDS(COMP_POSTS)$surface.id)))
   rm(p); invisible(gc())
   stopifnot("an account is in two groups" = !anyDuplicated(roster$pol$id),
@@ -36,12 +43,44 @@ if (file.exists(roster_file)) roster <- readRDS(roster_file) else {
 cat("Politicians:", nrow(roster$pol), "accounts |", paste(names(table(roster$pol$main_list)), table(roster$pol$main_list), collapse = ", "),
     "| comparison:", length(roster$comp), "Pages\n")
 
+# One invalid ID makes MCL reject the whole call (subcode 3790088), so invalid IDs
+# are isolated by bisection with free estimates, reported and left out.
+if (!exists("client")) {
+  library(reticulate)
+  client <- import("metacontentlibraryapi")$MetaContentLibraryAPIClient
+}
+client$set_default_version("6.0")
+invalid_ids <- function(ids) {
+  Sys.sleep(1.05)
+  bad <- tryCatch({
+    client$get(path = "facebook/posts/estimate", params = list("surface_ids" = as.list(ids),
+      "since" = as.integer(utc("2021-03-01")), "until" = as.integer(utc("2021-03-07")))); FALSE
+  }, error = function(e) if (grepl("3790088", conditionMessage(e))) TRUE else stop(e))
+  if (!bad) return(character())
+  if (length(ids) == 1) return(ids)
+  h <- length(ids) %/% 2
+  c(invalid_ids(ids[seq_len(h)]), invalid_ids(ids[-seq_len(h)]))
+}
+invalid_file <- file.path(V3_ROOT, "invalid_ids.rds")
+if (file.exists(invalid_file)) invalid <- readRDS(invalid_file) else {
+  all_ids <- c(roster$pol$id, roster$comp)
+  invalid <- unlist(lapply(split(all_ids, (seq_along(all_ids) - 1) %/% 250), invalid_ids), use.names = FALSE)
+  invalid <- as.character(invalid); saveRDS(invalid, invalid_file)
+}
+bad <- roster$pol[roster$pol$id %in% invalid, ]
+cat("Invalid IDs:", length(invalid), "| politicians", nrow(bad), "| comparison", sum(roster$comp %in% invalid),
+    "| politicians' IDs above 2^53:", sum(as.numeric(bad$id) > 2^53), "\n")
+if (nrow(bad)) print(as.data.frame(dplyr::summarise(dplyr::group_by(bad, main_list), accounts = dplyr::n(), posts_2021_25 = sum(posts_2021_25))))
+cat("Share of the politicians' 2021-2025 posts from invalid IDs:", round(100 * sum(bad$posts_2021_25) / sum(roster$pol$posts_2021_25), 2), "%\n")
+roster$pol <- roster$pol[!roster$pol$id %in% invalid, ]; roster$comp <- setdiff(roster$comp, invalid)
+
 sundays <- seq(as.Date("2021-01-03"), as.Date("2025-08-24"), by = 7)
 set.seed(20261222); drift <- sort(sample(sundays, 4))
 SETS <- list(
   pol_2020     = list(ids = roster$pol$id, units = units("p2020", "2020-01-05", "2021-01-02")),
   comp_2020    = list(ids = roster$comp,   units = units("c2020", "2020-01-05", "2021-01-02")),
-  pol_forward  = list(ids = roster$pol$id, units = units(c("p2025", "p2026"), c("2025-09-01", "2026-01-01"), c("2025-12-31", "2026-11-28"))),
+  pol_2025     = list(ids = roster$pol$id, units = units("p2025", "2025-09-01", "2025-12-31")),
+  pol_2026     = list(ids = roster$pol$id, units = units("p2026", "2026-01-01", "2026-11-28")),
   comp_forward = list(ids = roster$comp,   units = units("c2026", "2025-11-30", "2026-11-28")),
   drift        = list(ids = roster$pol$id, units = units(paste0("d", format(drift, "%Y%m%d")), drift, drift + 6)))
 if (!exists("RUN_SETS")) RUN_SETS <- names(SETS)
