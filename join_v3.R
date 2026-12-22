@@ -75,9 +75,9 @@ STATS <- c("statistics.views", "statistics.reaction_count", "statistics.share_co
 KEEP <- c("id", "surface.id", "post_owner.id", "text", "content_type", "surface.type", STATS)
 NEED <- setdiff(KEEP, c("text", "content_type", "surface.type"))
 wk_of <- function(d) d - as.integer(format(d, "%w"))                     # Sunday weeks, as floor_date(date, "week")
-as_id <- function(x, what) {
+as_id <- function(x, what, owner = FALSE) {                              # MCL masks owners that are not public: "non_public_..."
   x <- as.character(x)
-  if (any(!grepl("^[0-9]+$", x[!is.na(x)]))) stop(what, ": IDs are not plain digits (stored as numbers?)")
+  if (any(!grepl(if (owner) "^([0-9]+$|non.public)" else "^[0-9]+$", x[!is.na(x)]))) stop(what, ": IDs are not plain digits (stored as numbers?)")
   x
 }
 read_part <- function(p, need = NEED, extra = character(0)) {            # one row of POL or CMP
@@ -85,7 +85,7 @@ read_part <- function(p, need = NEED, extra = character(0)) {            # one r
   if (length(m <- setdiff(c(need, extra), names(x)))) stop(p$src, " lacks ", paste(m, collapse = ", "))
   x$date <- if (p$src == "paper") as.Date(x$date) else as.Date(x$ct, tz = "UTC")
   x <- as.data.frame(x)[, c(intersect(KEEP, names(x)), "date", extra)]
-  for (k in c("id", "surface.id", "post_owner.id")) x[[k]] <- as_id(x[[k]], p$src)
+  for (k in c("id", "surface.id", "post_owner.id")) x[[k]] <- as_id(x[[k]], p$src, k == "post_owner.id")
   x$source <- p$src
   x
 }
@@ -194,7 +194,7 @@ print(as.data.frame(late |> group_by(main_list) |> summarise(median = round(medi
 cmp <- bind_rows(lapply(seq_len(nrow(CMP)), function(i) { x <- readRDS(CMP$file[i])
   if (length(m <- setdiff(c(NEED, "ct", "text"), names(x)))) stop(CMP$src[i], " lacks ", paste(m, collapse = ", "))
   x <- as.data.frame(x)[, intersect(c(KEEP, "ct"), names(x))]
-  for (k in c("id", "surface.id", "post_owner.id")) x[[k]] <- as_id(x[[k]], CMP$src[i])
+  for (k in c("id", "surface.id", "post_owner.id")) x[[k]] <- as_id(x[[k]], CMP$src[i], k == "post_owner.id")
   x$date <- as.Date(x$ct, tz = "UTC"); x$source <- CMP$src[i]; in_part(x, CMP[i, ]) }))
 cmp <- dedupe(cmp, "\nComparison")
 no_gap(cmp, CMP, "comparison Pages")

@@ -14,10 +14,11 @@ days <- seq(as.Date("2020-01-01"), as.Date("2026-12-02"), by = 1)
 truth <- function(ids, base) { x <- expand.grid(day = days, surface.id = ids, stringsAsFactors = FALSE)
   x <- x[rep(seq_len(nrow(x)), rpois(nrow(x), .6)), ]; n <- nrow(x)
   data.frame(id = sprintf("%.0f", base + seq_len(n)), surface.id = x$surface.id,
-    post_owner.id = ifelse(runif(n) < .9, x$surface.id, "999999999999999"), text = "testo", content_type = ifelse(runif(n) < .02, NA, "photo"),
+    post_owner.id = sample(c("own", "999999999999999", "non_public_7_non_public", NA), n, TRUE, c(.9, .07, .02, .01)), text = "testo", content_type = ifelse(runif(n) < .02, NA, "photo"),
     ct = as.POSIXct(x$day, tz = "UTC") + sample(0:86399, n, TRUE), statistics.views = { v <- round(exp(rnorm(n, 6.5, 1.3))); ifelse(v < 100, NA, v) },
     statistics.reaction_count = ifelse(runif(n) < .01, NA, rpois(n, 40)), statistics.share_count = rpois(n, 5), statistics.comment_count = rpois(n, 8)) }
-P <- truth(pid, 3e15); C <- truth(cid, 4e15)
+fix <- function(x) { k <- x$post_owner.id %in% "own"; x$post_owner.id[k] <- x$surface.id[k]; x }
+P <- fix(truth(pid, 3e15)); C <- fix(truth(cid, 4e15))
 cutd <- function(x, a, b) x[as.Date(x$ct) >= a & as.Date(x$ct) <= b, ]
 put <- function(x, set) { dir.create(file.path(V3_ROOT, set), recursive = TRUE, showWarnings = FALSE); saveRDS(x, file.path(V3_ROOT, set, "comparison_posts_IT.rds")) }
 put(cutd(P, "2020-01-05", "2021-01-02"), "pol_2020"); put(cutd(C, "2020-01-05", "2021-01-02"), "comp_2020")
@@ -71,6 +72,8 @@ check(identical(is.na(P$statistics.views[i]), pol$views_imputed) && all(pol$stat
 j <- match(pol$id[pol$source == "paper"], pp$id); check(all(pol$statistics.views[pol$source == "paper"] == pp$statistics.views[j]), "the paper's imputed values are kept")
 v <- P$statistics.views; check(abs(e$nb_ratio(v) - derive_imputation_ratio(v)$ratio) < 1e-12 && e$nb_ratio(v[1:50]) == derive_imputation_ratio(v[1:50])$ratio, "imputation ratio equals the notebook's function")
 set.seed(3); a <- e$nb_impute(5000, .8); set.seed(3); check(identical(a, generate_imputed_values(5000, .8)), "imputed values equal the notebook's function")
+check(identical(pol$post_owner.id, P$post_owner.id[i]) && any(grepl("^non_public", pol$post_owner.id)), "owners kept, masked ones included")
+x <- p25; x$id[1] <- "3e+15"; put(x, "pol_2025"); check(grepl("not plain digits", run(OVERWRITE = TRUE)), "a post ID stored as a number stops the join"); put(p25, "pol_2025")
 check(all(names(wk) %in% names(w)) && nrow(w) == 360 * 4, "weekly file has the published columns, 360 weeks x 4 groups")
 check(anyNA(cp$statistics.views) && file.exists(e$OUT[["pages"]]), "comparison views left missing for the analysis scripts; pages.rds beside")
 check(nrow(e$jt) == 3 * 4 + 2 && all(e$jt$posts_before > 0 & e$jt$posts_after > 0), "join table: five joins")
