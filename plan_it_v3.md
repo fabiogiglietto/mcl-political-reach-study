@@ -92,10 +92,12 @@ Meta never confirmed Italian dates. Audience interest in politics may have chang
 
 **22 December 2026, rule for posts with missing counts, changed before any account-level result was computed: they are kept in both groups.**
 
-- **First version, same day, withdrawn:** comparison posts without a reaction count were to be removed, as the paper does for politicians. No result was computed with it.
+- **First version, same day, withdrawn:** comparison posts without a reaction count were to be removed, as the paper does for politicians. No analysis was run with it.
 - **What we found:** the count is missing mostly from the most popular posts. Of 2,114 politicians' posts with more than 10,500 reactions in the December 2025 data, 69% came back without a count in December 2026; up to 5,000 reactions, 0.2%. The number of posts falls sharply at exactly 10,000. The same request can return the count one time and not the next. Meta does not document this (ticket PPX-2158, filed the same day).
 - **Why the rule matters:** removing these posts removes the most viewed ones, unevenly over time. In the comparison Pages they are 5% of posts and 30% of views.
 - **Now:** a post with a missing reaction, share or comment count is kept in both groups. It is left out of the mean of the missing metric only. The posts the paper removed for this reason are restored from its file from before the cleaning (`join_v3.R`).
+- **Not restored:** 12,460 posts of 65 accounts that are not in the roster for which Meta never returned a reaction count, whatever the size of the post. The paper's cleaning removed these accounts completely. Adding them would mean collecting their 2020 and late-2025 posts; undecided.
 - **Reactions** remain biased whatever the rule, because the largest counts are the ones missing. Results on reactions are reported with this caution.
 - **Checks:** the weekly comparison and the breakpoint tests are run under both rules, and test A is repeated with the paper's rule in both groups. The verdict stays on the new rule. If H1, H2 or the size rule holds in one version and not in the other, the paper says so.
 - **Already known when deciding:** for re-elected MPs, the new rule makes the first fall in views larger (about -57% instead of -51%) and the recovery smaller (about +124% instead of +135%).
+- **Seen after the decision, on the weekly own-posts gap of 2021-2025:** the steps of February and October 2021 are -25% and -47% (-29% and -43% under the paper's rule), a ratio of 0.45 on the log scale instead of 0.61. The size rule of test A (limit 0.5) is not changed; it is applied to the account-level estimates on the full window.
