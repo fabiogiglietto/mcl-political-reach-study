@@ -1,0 +1,69 @@
+# Italian study, version 3: frozen specification
+
+Written 22 December 2026, before any of the new results below were computed. Changes after this date are listed at the end, with the reason.
+
+## What had already been seen
+
+This is not a blind pre-registration. Known before writing:
+
+- the paper's results (SocArXiv v2) and its breakpoints, 19 Sep 2021, 1 Jan 2023, 9 Mar 2025;
+- the weekly gap between re-elected MPs and 187 non-political Pages, 2021–2025, own posts: −28% (Feb 2021), −40% (Oct 2021), −23% n.s. (Jul 2022), +2% n.s. (Apr 2023), +14% n.s. (Sep 2024), +119% (Jan 2025) (`plan_v2.md`);
+- the Brazilian results (`RESULTS_BR.md`), including the account-level ratio at T2, 0.82 with a CI that includes 1.
+
+New, and not seen: all 2020 data, all data after November 2025, the account-level difference-in-differences, the content test, and the breakpoint sensitivity and reliability results for Italy.
+
+## Data
+
+- **Window:** Sunday 5 January 2020 to Saturday 28 November 2026, 360 complete UTC weeks. The paper's window (3 January 2021 to 29 November 2025, 256 weeks) is always reported alongside.
+- **Politicians:** the four groups and the account roster of the December 2025 file (`cleaned_posts_20251226_*`). Not today's producer lists.
+- **Comparison:** the 187 Pages selected on 14 December 2026, minus any Page both coders flag as political in the 50-Page audit. If either coder flags more than 10%, the rules are tightened before the analysis.
+- **Retrieval:** politicians' posts of 2021–August 2025 were read in December 2025. Everything from 1 September 2025 is read again, and four random weeks of 2021–2025 are re-read to measure drift in view counts. If views of matched posts older than three months moved by more than 5% (median), results are given with and without a correction.
+- **Outcome:** views per post, the paper's imputation below 100. Main specification: own posts only, both groups.
+
+## Breakpoints: validity and reliability (`breakpoint_sensitivity.R`)
+
+- Procedure as published (notebook 05): Bai-Perron (`strucchange`, mean shift, at most 3 breaks, BIC) and PELT (`cpt.meanvar`, BIC penalty) on weekly mean views, reactions, shares, comments of re-elected MPs; single-linkage clusters at 30 days; a breakpoint is kept if both algorithms find it; T1 first, T3 first after 1 Sep 2024, T2 the one in between with most detections.
+- On the paper's window, h = 0.15 allows Bai-Perron breaks only between 19 Sep 2021 and 2 Mar 2025. T1 is on the first of those dates.
+- **Long window: minimum segment fixed at 38 weeks**, the paper's value in weeks (h = 0.106). Admissible breaks: 20 Sep 2020 to 1 Mar 2026. The breakpoints found there are the main phases of the updated paper; the v2 dates move to the appendix.
+- Sensitivity: minimum segments of 38, 25, 12 and 6 weeks; PELT default and matched; no cap; every retained breakpoint as a phase.
+- Reliability: grid over clustering tolerance, PELT penalty, cap and log scale; 200 split-halves of accounts; block bootstrap of residuals; false positives on simulated series without breaks and with the observed autocorrelation; recovery of known breaks. A date is called *reliable* if it is found within 30 days in at least 80% of split-halves.
+
+## Specific to politics? (`its_meta_dates.R`, `estimand_account.R`)
+
+Same models as Brazil, on the long window. Campaign and event dummies: constitutional referendum and regional vote (Sep 2020), government crisis (13 Jan – 13 Feb 2021), general election 2022, European election 2024, referendums of 8–9 Jun 2025 and 22–23 Mar 2026. Extra step in October 2025, when Meta stopped political ads in the EU.
+
+Meta never named Italy among the first test countries (Canada, Brazil, Indonesia, then the US). **For Italy, February 2021 is a placebo date.** The first plausible date is 13 October 2021, when the tests were extended to about 75 more, unnamed, countries.
+
+## Causal test A: account-level difference-in-differences (`did_account.R`)
+
+- Unit: account × week. Outcome: log mean views per own post. Account and week fixed effects; standard errors clustered by account; every account has equal weight.
+- Main contrast: re-elected MPs vs comparison Pages. New MPs, prominent politicians and extremists are replications.
+- Periods: baseline (5 Jan 2020 – 9 Oct 2021), policy (10 Oct 2021 – 4 Jan 2025), post-reversal (from 5 Jan 2025). Campaign weeks get their own politician × event terms.
+- **H1:** politicians' relative reach in the policy period is lower than in the baseline. **H2:** it is higher after the reversal than in the policy period. Both two-sided, α = .05.
+- Event study by quarter; reference 2020.
+- Checks: joint test of the 2020–2021 pre-trend; placebo dates in the baseline, including February 2021; each non-political family against the others; permutation of the politician label within the pooled accounts; Rambachan-Roth bounds (relative magnitudes), reporting the breakdown value.
+
+## Causal test B: political vs non-political posts of the same politicians (`classify_political.py`, `content_test.R`)
+
+- Political = laws, elections or social topics (Meta's wording). Posts without usable text are excluded and counted.
+- Models used unmodified: the approved multilingual zero-shot classifier, or a logistic regression on frozen multilingual embeddings. Whichever scores better on the development half is used.
+- Gold standard: 600 posts, stratified by group, year and predicted score; 150 coded by both coders. Half for development, half for one final test.
+- **Go only if** kappa ≥ .70, test F1 ≥ .80 and at least 10% of politicians' own posts are non-political. Otherwise the test is reported as not feasible.
+- Model: log views on political × period, with account × month fixed effects, clustered by account. Same periods as test A.
+- Prediction: political posts lose more in the policy period, and regain it after the reversal.
+
+## How the results will be read
+
+| Result | Claim |
+| --- | --- |
+| A: H1 and H2 hold and the checks pass; B agrees | Strong evidence that the policy caused the loss |
+| A holds; B null or not feasible | Loss specific to political accounts; the content mechanism is not shown |
+| A: interval includes zero, or the pre-trend or placebo tests fail | Attribution not established; the paper says so |
+
+## Limits known in advance
+
+Meta never confirmed Italian dates. Audience interest in politics may have changed at the same time. 2020 includes Covid. Comparison Pages were selected on 2020 pageviews, so their baseline is near a peak, which works against H1. Test B misses any demotion applied to whole accounts.
+
+## Changes after freezing
+
+None.
