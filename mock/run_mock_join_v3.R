@@ -1,5 +1,6 @@
 # Offline test of join_v3.R on simulated readings with known answers.
 # Run from the repository root:  Rscript mock/run_mock_join_v3.R
+# With ADDED=1 in the environment: the same with an account the paper's cleaning lost.
 .libPaths(c("~/R/lib", .libPaths())); suppressMessages(library(dplyr))
 check <- function(cond, what) { cat(if (isTRUE(cond)) "PASS" else "FAIL", "-", what, "\n"); if (!isTRUE(cond)) quit(status = 1) }
 for (e in parse("scripts/utils.R")) if (is.call(e) && identical(e[[1]], as.name("<-")) &&
@@ -40,6 +41,13 @@ pp$main_list <- grp[match(pp$surface.id, pid)]; pp$views_imputed <- is.na(pp$sta
 raw0 <- pp[setdiff(names(pp), c("week", "main_list", "views_imputed", "ct"))]                  # before the cleaning; some posts have two copies
 two <- raw0[is.na(raw0$statistics.reaction_count) & raw0$date < as.Date("2025-09-01") & raw0$date >= as.Date("2021-01-03"), ][1:5, ]; two$statistics.reaction_count <- 12345L
 saveRDS(rbind(raw0, two, raw0[1:20, ]), PAPER_RAW)
+if (nzchar(Sys.getenv("ADDED"))) {                          # one more account, never with a reaction count
+  AID <- "10000000000000999"; X <- truth(AID, 5e15); X$post_owner.id <- AID; X$statistics.reaction_count <- NA; P <- rbind(P, X)
+  put(cutd(X, "2020-01-05", "2021-01-02"), "add_2020"); put(cutd(X, "2025-09-01", "2025-12-31"), "add_2025")
+  y <- cutd(X, "2021-01-01", "2025-11-30"); y$date <- as.Date(y$ct); z <- readRDS(PAPER_RAW); saveRDS(rbind(z, y[names(z)]), PAPER_RAW)
+  o <- readRDS(file.path(V3_ROOT, "roster.rds")); o$pol$added <- FALSE
+  o$pol <- rbind(o$pol, data.frame(id = AID, main_list = G[1], posts_2021_25 = nrow(y), added = TRUE)); saveRDS(o, file.path(V3_ROOT, "roster.rds"))
+}
 for (g in G) { k <- pp$main_list == g; r <- derive_imputation_ratio(pp$statistics.views[k])$ratio
   k <- which(k & pp$views_imputed); pp$statistics.views[k] <- generate_imputed_values(length(k), r) }
 pp <- pp[!is.na(pp$statistics.reaction_count), ]; pp$ct <- NULL; saveRDS(pp, PAPER_POSTS0)
@@ -51,6 +59,17 @@ saveRDS(wk, PAPER_WEEKLY)
 run <- function(...) {                                      # fresh environment; returns it, or the error message
   e <- new.env(parent = globalenv()); a <- list(...); for (k in names(a)) assign(k, a[[k]], e)
   tryCatch({ capture.output(sys.source("join_v3.R", envir = e)); e }, error = function(err) conditionMessage(err))
+}
+if (nzchar(Sys.getenv("ADDED"))) {
+  put(cutd(P, "2026-01-01", "2026-11-28"), "pol_2026"); put(cutd(C, "2025-11-30", "2026-11-28"), "comp_forward")
+  e <- run(); if (is.character(e)) { cat(e, "\n"); quit(status = 1) }
+  pol <- readRDS(e$OUT[["posts"]]); pr <- readRDS(e$OUT[["p_posts"]]); w <- readRDS(e$OUT[["weekly"]])
+  check(setequal(pol$id[pol$surface.id == AID], cutd(X, "2020-01-05", "2026-11-28")$id), "added account: every post of 2020-2026, each once")
+  check(all(pol$main_list[pol$surface.id == AID] == G[1]) && all(pol$restored[pol$surface.id == AID]) && !AID %in% pr$surface.id, "it is in its group, and not in the published rule")
+  check(max(w$n_accounts[w$main_list == G[1]]) == 11 && all(is.finite(w$avg_reactions)), "it counts in the weekly file, and leaves reactions defined")
+  file.remove(file.path(V3_ROOT, "add_2025", "comparison_posts_IT.rds"))
+  check(grepl("not collected yet", m <- run(OVERWRITE = TRUE)) && grepl("add_2025", m), "without its collection the join stops")
+  cat("\nAll checks passed\n"); quit(status = 0)
 }
 m <- run(); check(is.character(m) && grepl("not collected yet", m) && grepl("pol_2026", m), "without the 2026 readings the full join stops and says why")
 e <- run(WIN_END = "2025-11-29"); if (is.character(e)) cat(e, "\n")
