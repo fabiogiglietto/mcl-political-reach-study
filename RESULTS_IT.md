@@ -4,6 +4,8 @@ Specification: `plan_it_v3.md`, merged 22 December 2026 before this run.
 
 ## 1. Breakpoints: validity and reliability, paper's window
 
+This section uses the published weekly file. Section 3 repeats it with the posts the paper removed for missing reaction counts.
+
 `breakpoint_sensitivity.R` (commit b6eedb1), run in the SRE on 22 December 2026. Re-elected MPs, 281 accounts, 256 weeks from 3 January 2021. Log and figures are in `shared/itapol/r39_comparison/v3/`. The script reproduces the paper's dates exactly: 19 Sep 2021, 1 Jan 2023, 9 Mar 2025. A date is the last week *before* the change.
 
 **Summary.** No date meets the threshold fixed in advance (found in at least 80% of split-halves). The dates also depend on the minimum segment. The large fall and later recovery of views are visible in every politicians' group except the Extremists, whose recovery is small, but the data do not support three sharply dated events.
@@ -78,3 +80,70 @@ For re-elected MPs the fall is a staircase from spring 2021 to August 2023, not 
 - These series contain politicians only. They say nothing yet about whether the fall was specific to politics.
 
 Next: the same tests on January 2020 to November 2026, where T1 is no longer at the edge.
+
+## 2. Comparison group: audit
+
+Two coders independently coded a random 50 of the 187 comparison Pages (22 December 2026). Both coded all 50 as not political.
+
+- Agreement 100%. Cohen's kappa is undefined, because only one category was used.
+- No Page is dropped. With 0 of 50 political, at most 9 of the 187 (5%) are likely to be (one-sided 95% bound, sampling without replacement).
+- Four of the 50 post in English. They stay in the comparison group; test A is repeated with Italian-language Pages only.
+
+## 3. Posts with missing reaction counts: effect on the results
+
+Meta often returns posts with 10,000 or more reactions without the reaction count, and the paper removed posts without it. The new rule keeps them (`plan_it_v3.md`, 22 December 2026). `join_v3.R` and `run_paper_window.R`, run in the SRE on 22 December 2026; logs and figures in `shared/itapol/r39_comparison/v3/new_rule/` and `published_rule/`. Under the published rule, the joined file reproduces the paper's weekly means exactly in the 243 weeks that come from the paper's own reading.
+
+Three versions are compared: the paper's file; the joined file under the paper's rule, where September-November 2025 was read again in December 2026; and the joined file under the new rule. Restored posts up to August 2025: 10,885.
+
+### Mean weekly views by phase, at the paper's breakpoints
+
+| Group | Version | T0 | T1 | T2 | T3 | T1 vs T0 | T2 vs T0 | T3 vs T2 | T3 vs T0 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Re-elected MPs | paper | 52,826 | 25,963 | 14,794 | 35,415 | -50.9% | -72.0% | +139.4% | -33.0% |
+| | new rule | 68,243 | 29,521 | 15,851 | 36,934 | -56.7% | -76.8% | +133.0% | -45.9% |
+| New MPs | paper | 27,574 | 17,651 | 13,525 | 40,845 | -36.0% | -51.0% | +202.0% | +48.1% |
+| | new rule | 29,564 | 21,099 | 14,394 | 41,842 | -28.6% | -51.3% | +190.7% | +41.5% |
+| Prominent politicians | paper | 84,317 | 49,001 | 36,232 | 58,064 | -41.9% | -57.0% | +60.3% | -31.1% |
+| | new rule | 93,656 | 53,585 | 38,112 | 60,158 | -42.8% | -59.3% | +57.8% | -35.8% |
+| Extremists | paper | 12,491 | 12,144 | 9,402 | 9,296 | -2.8% | -24.7% | -1.1% | -25.6% |
+| | new rule | 13,486 | 14,149 | 9,982 | 9,647 | +4.9% | -26.0% | -3.4% | -28.5% |
+
+Means of the weekly means; the paper's text may average differently, so its percentages can differ by a few tenths to a few points.
+
+### Breakpoints
+
+| Test | Published file (section 1) | Joined, paper's rule | Joined, new rule |
+| --- | --- | --- | --- |
+| T1 / T2 / T3 | 19 Sep 2021 / 1 Jan 2023 / 9 Mar 2025 | 19 Sep 2021 / 1 Jan 2023 / 5 Mar 2025 | 19 Sep 2021 / 1 Jan 2023 / 9 Mar 2025 |
+| Parameter grid, 96 settings | .76 / .93 / .98 | .82 / .91 / .52 | 1.00 / .93 / 1.00 |
+| Found in a random half of the accounts | .54 / .62 / .76 | .54 / .62 / .75 | .69 / .50 / **.86** |
+| Found in both halves | .10 / .30 / .56 | .10 / .28 / .54 | .38 / .14 / .72 |
+| Block bootstrap, within 30 days | .97 / .87 / 1.00 | .97 / .86 / 1.00 | .98 / .86 / 1.00 |
+| Recovery of a true break | .97 / .86 / 1.00 | .97 / .88 / 1.00 | .99 / .88 / 1.00 |
+| Series without a break: at least one false / three or more | .89 / .42 | .87 / .39 | .89 / .44 |
+
+- The three dates do not change. T3 now meets the threshold fixed in advance (80% of split-halves); T1 and T2 do not.
+- T1 is still on the first date the 38-week segment allows, and moves to 11 July 2021 with shorter segments.
+- The false-break rate is as high as before, so a retained breakpoint is still weak evidence by itself.
+- With shorter segments the recovery still has two steps, 15 December 2024 and 6 April 2025.
+
+### Politicians against comparison Pages, weekly views, own posts
+
+Change in the gap at each Meta date (Newey-West p):
+
+| Date | Paper's rule | New rule |
+| --- | --- | --- |
+| First tests, Feb 2021 (Italy not named) | -29% (p < .001) | -25% (p < .001) |
+| European expansion, Oct 2021 | -43% (p < .001) | -47% (p < .001) |
+| Global implementation, Jul 2022 | -22% (p = .19) | -23% (p = .16) |
+| Engagement de-emphasis, Apr 2023 | -1% (p = .96) | -6% (p = .69) |
+| User controls, Sep 2024 | +3% (p = .82) | +11% (p = .39) |
+| Reversal, Jan 2025 | +113% (p < .001) | +120% (p < .001) |
+
+- The picture is the same under both rules: politicians lose relative reach in 2021 and regain it in 2025.
+- February 2021 is still a significant fall at a date when Italy was not named. This is not yet the causal test, which uses accounts and the full window to November 2026.
+- Free breakpoints on the gap (own posts, new rule): 16 January 2022 [26 December 2021, 30 January 2022] and 16 February 2025 [2 February, 2 March 2025]. No interval covers a Meta date.
+
+### Caution on reactions
+
+Reaction results stay biased under both rules, because the largest counts are the ones missing. They should not be read as a second, independent measure of the loss.

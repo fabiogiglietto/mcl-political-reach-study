@@ -27,7 +27,10 @@
 # Inputs set in an earlier cell (as for estimand_account.R): WEEKLY_FILE (the
 # cleaned_posts file sits beside it), COMP_FILE (comparison_posts_IT.rds beside
 # it, pages.rds beside or one folder up), RANK_USERNAMES and RANK_FAMILY for
-# the family test. page_language.R must be in the same folder. scripts/utils.R's imputation functions must be defined.
+# the family test. page_language.R must be in the same folder.
+# scripts/utils.R's imputation functions must be defined. Posts whose reaction,
+# share or comment count is missing are kept in both groups; if there are any, the
+# main contrast is repeated with the paper's rule, which removes them.
 # Optional: DROP_IDS (Pages both coders flagged), N_PERM, FIG_DIR, OUT_FILE.
 # =============================================================================
 suppressMessages({library(dplyr); library(fixest); library(ggplot2)})
@@ -71,23 +74,35 @@ to_weeks <- function(id, week, views, group) {
 pp <- readRDS(sub("weekly_aggregation", "cleaned_posts", WEEKLY_FILE))
 need <- c("week", "main_list", "surface.id", "post_owner.id", "statistics.views")
 if (length(miss <- setdiff(need, names(pp)))) stop("cleaned_posts lacks ", paste(miss, collapse = ", "))
-pp <- pp[!is.na(pp$post_owner.id) & pp$post_owner.id == pp$surface.id, need]
+pp <- pp[!is.na(pp$post_owner.id) & pp$post_owner.id == pp$surface.id, c(need, intersect(c("statistics.reaction_count", "statistics.share_count", "statistics.comment_count", "restored"), names(pp)))]
 GROUPS <- c(MAIN_GROUP, setdiff(sort(unique(as.character(pp$main_list))), MAIN_GROUP))
 stopifnot("MAIN_GROUP not in the data" = MAIN_GROUP %in% pp$main_list)
 pol <- bind_rows(lapply(GROUPS, function(g) { x <- pp[pp$main_list == g, ]
   to_weeks(x$surface.id, x$week, x$statistics.views, g) }))
-rm(pp); invisible(gc())
+STATS <- c("statistics.reaction_count", "statistics.share_count", "statistics.comment_count")
+full <- function(x) if (all(STATS %in% names(x))) complete.cases(x[STATS]) & !(if ("restored" %in% names(x)) x$restored else FALSE) else rep(TRUE, nrow(x))
+rule_differs <- !all(k <- full(pp))                                       # posts the paper's rule removes
+pol_p <- if (rule_differs) to_weeks(pp$surface.id[k], pp$week[k], pp$statistics.views[k], "x") |> mutate(group = pol$group[match(id, pol$id)])
+rm(pp, k); invisible(gc())
 
 cdir <- dirname(COMP_FILE)
-cp <- readRDS(file.path(cdir, "comparison_posts_IT.rds"))
-cp <- cp[!as.character(cp$surface.id) %in% DROP_IDS, ]
-cp$main_list <- "Comparison"                                             # imputed on all posts, as in the paper
-cp$v <- impute_views(cp$statistics.views, cp$main_list, calculate_imputation_params(cp, group_col = "main_list"))
-cp <- cp[!is.na(cp$post_owner.id) & cp$post_owner.id == cp$surface.id, ]
+read_comp <- function(cp) {                                              # own posts of the comparison Pages, views imputed
+  cp <- cp[!as.character(cp$surface.id) %in% DROP_IDS, ]
+  cp$main_list <- "Comparison"                                           # imputed on all posts, as in the paper
+  cp$v <- impute_views(cp$statistics.views, cp$main_list, calculate_imputation_params(cp, group_col = "main_list"))
+  cp[!is.na(cp$post_owner.id) & cp$post_owner.id == cp$surface.id, ]
+}
+comp_weeks <- function(cp) to_weeks(cp$surface.id, wk_of(as.Date(cp$ct, tz = "UTC")), cp$v, "Comparison")
+cp0 <- readRDS(file.path(cdir, "comparison_posts_IT.rds")); k <- full(cp0)
+if (!all(k) && !rule_differs && any(STATS %in% names(cp0)))
+  stop("comparison posts lack counts but no politicians' post does: the two files follow different rules")
+rule_differs <- rule_differs || !all(k)
+comp_p <- if (rule_differs) comp_weeks(read_comp(cp0[k, ]))
+cp <- read_comp(cp0); rm(cp0, k)
 if (!"text" %in% names(cp)) stop("comparison posts lack text: needed for the Italian-only check")
 b <- as.Date(cp$ct, tz = "UTC") < POLICY
 lang <- page_language(cp$surface.id[b], cp$text[b])                      # own posts before the policy, whatever WIN is
-comp <- to_weeks(cp$surface.id, wk_of(as.Date(cp$ct, tz = "UTC")), cp$v, "Comparison")
+comp <- comp_weeks(cp)
 rm(cp); invisible(gc())
 stopifnot("an account is in both groups" = !any(comp$id %in% pol$id))
 
@@ -131,7 +146,7 @@ row_of <- function(lbl, x, ...) {
              e1 = a[["est"]], e2 = b[["est"]])
 }
 show <- function(d) print(d[setdiff(names(d), c("e1", "e2"))], row.names = FALSE)
-panel <- function(g) prep(bind_rows(filter(pol, group == g) |> mutate(pol = 1), comp |> mutate(pol = 0)))
+panel <- function(g, co = comp, po = pol) prep(bind_rows(filter(po, group == g) |> mutate(pol = 1), co |> mutate(pol = 0)))
 
 X <- panel(MAIN_GROUP)
 wks <- sort(unique(X$week))
@@ -159,6 +174,7 @@ rob <- list(row_of("active in all three periods", prep(filter(X, id %in% all3)))
   row_of("to 4 Oct 2025 (before the EU ads stop)", prep(filter(X, week < EU_ADS))),
   if (any(!is.na(meta$ads))) row_of("without Pages with political ads", prep(filter(X, pol == 1 | id %in% meta$id[meta$ads %in% FALSE]))),
   if (sum(meta$language == "Italian") > 1) row_of("Italian-language Pages only", prep(filter(X, pol == 1 | id %in% IT_IDS))),
+  if (rule_differs) row_of("posts with missing counts removed (paper's rule)", panel(MAIN_GROUP, comp_p, pol_p)),
   row_of("baseline from January 2021 (paper's)", prep(filter(X, week >= as.Date("2021-01-03")))))
 rob <- do.call(rbind, rob); show(rob)
 
@@ -278,15 +294,16 @@ if (!is.null(repl)) show(repl)
 # --- 8. Reading fixed in advance ------------------------------------------------------------------------
 size_ratio <- max(abs(plc$est)) / min(abs(h1[["est"]]), abs(h2[["est"]]))   # the size rule: must be below .5
 say("\nLargest placebo step as a share of the smaller of H1 and H2 (log scale): ", round(size_ratio, 2))
-# Italian-only check: reported beside the verdict, which stays on all Pages
-it_check <- NULL
-if (length(IT_IDS) > 1) {
-  z <- prep(filter(X, pol == 1 | id %in% IT_IDS)); m <- fit(z, c("b_policy", "b_post")); a <- lin(m, H$H1); b <- lin(m, H$H2)
+# Checks reported beside the verdict, which stays on the main comparison
+rule_on <- function(lbl, z) {
+  m <- fit(z, c("b_policy", "b_post")); a <- lin(m, H$H1); b <- lin(m, H$H2)
   r <- max(abs(placebo(z)$est)) / min(abs(a[["est"]]), abs(b[["est"]]))
-  it_check <- c(size_ratio = r, holds = as.numeric(a[["est"]] < 0 && a[["p"]] < .05 && b[["est"]] > 0 && b[["p"]] < .05 && r < .5))
-  say("Italian-language Pages only (", length(IT_IDS), "): placebo share ", round(r, 2), "; H1, H2 and size rule ",
-      if (it_check[["holds"]] == 1) "all hold" else "do not all hold")
+  out <- c(size_ratio = r, holds = as.numeric(a[["est"]] < 0 && a[["p"]] < .05 && b[["est"]] > 0 && b[["p"]] < .05 && r < .5))
+  say(lbl, ": placebo share ", round(r, 2), "; H1, H2 and size rule ", if (out[["holds"]] == 1) "all hold" else "do not all hold")
+  out
 }
+it_check <- if (length(IT_IDS) > 1) rule_on(paste0("Italian-language Pages only (", length(IT_IDS), ")"), prep(filter(X, pol == 1 | id %in% IT_IDS)))
+p_check <- if (rule_differs) rule_on("Posts with missing counts removed (paper's rule)", panel(MAIN_GROUP, comp_p, pol_p))
 H1_ok <- h1[["est"]] < 0 && h1[["p"]] < .05; H2_ok <- h2[["est"]] > 0 && h2[["p"]] < .05
 checks <- c(size_rule = size_ratio < .5, permutation = all(perm_p < .05))
 old_rule <- pre_p >= .05 && all(plc$p_holm >= .05)               # replaced 22 Dec 2026, still reported
@@ -306,6 +323,6 @@ g <- ggplot(es_tab, aes(mid, 100 * (exp(est) - 1))) +
        title = "Relative reach of re-elected MPs by quarter",
        caption = "Change from the reference (2020 where available), 95% CI, errors clustered by account.\nGrey: policy period. Dotted: Meta's first tests, February 2021 (Italy not named).")
 ggsave(file.path(FIG_DIR, "figC1_event_study_IT.png"), g, width = 8, height = 4.6, dpi = 200, bg = "white")
-did <- list(main = main, italian = it_check, languages = table(meta$language), h1 = h1, h2 = h2, robustness = rob, event_study = es_tab, pretrend_p = pre_p, placebo = plc,
+did <- list(main = main, italian = it_check, paper_rule = p_check, languages = table(meta$language), h1 = h1, h2 = h2, robustness = rob, event_study = es_tab, pretrend_p = pre_p, placebo = plc,
             families = fam, permutation_p = perm_p, breakdown = bd, replications = repl, checks = checks, size_ratio = size_ratio, old_rule = old_rule, verdict = verdict)
 if (exists("OUT_FILE")) saveRDS(did, OUT_FILE)                         # aggregates only

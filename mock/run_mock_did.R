@@ -74,7 +74,18 @@ check(max(abs(a - b[names(a)])) < 1e-6, "fixest equals lm with explicit dummies"
 if (PART == "window") {
 cat("\n######## 1b. the paper's window and the audit\n")
 sim(function(w) log(.65) * pol_per(w) + camp(w), 1)
-DROP_IDS <- paste0("page", 1:3); N_PERM <- 9L; WIN <- as.Date(c("2021-01-03", "2025-11-23")); source("did_account.R")
+DROP_IDS <- paste0("page", 1:3); N_PERM <- 9L; WIN <- as.Date(c("2021-01-03", "2025-11-23"))
+pf0 <- file.path(dir, "cleaned_posts_mock.rds"); cf0 <- file.path(dir, "comparison_posts_IT.rds")
+lose <- function(f, any_missing = TRUE) { z <- readRDS(f); n <- nrow(z); z$statistics.share_count <- z$statistics.comment_count <- 1; v <- z$statistics.views
+  z$statistics.reaction_count <- ifelse(any_missing & !is.na(v) & v > quantile(v, .95, na.rm = TRUE) & seq_len(n) %% 2 == 0, NA, 10); saveRDS(z, f); z }
+pz <- lose(pf0, FALSE); cz <- lose(cf0)
+check(inherits(try(source("did_account.R"), silent = TRUE), "try-error"), "refuses two files that follow different rules")
+pz <- lose(pf0); source("did_account.R"); d1 <- did
+u <- d1$robustness[grepl("paper's rule", d1$robustness$spec), ]
+check(nrow(u) == 1 && u$n_comp == 69 && u$e1 != d1$main$e1 && !is.null(d1$paper_rule), "the check under the paper's rule is reported")
+saveRDS(pz[!is.na(pz$statistics.reaction_count), ], pf0); saveRDS(cz[!is.na(cz$statistics.reaction_count), ], cf0); source("did_account.R")
+check(abs(did$main$e1 - u$e1) < 1e-9 && abs(did$main$e2 - u$e2) < 1e-9, "and equals a run on files without those posts")
+check(!any(grepl("paper's rule", did$robustness$spec)), "no such row when no post lacks counts")
 check(length(wks) == 256 && did$main$n_comp == 69, "runs on the paper's window; audited-out Pages are dropped")
 }
 if (PART == "null") {
