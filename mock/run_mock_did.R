@@ -58,7 +58,7 @@ check(in_ci(r1$h1, log(.65)) && r1$h1[["p"]] < .001, "H1 recovers the planted lo
 check(in_ci(r1$h2, -log(.65)) && r1$h2[["p"]] < .001, "H2 recovers the planted rise")
 check(length(wks) == 360 && identical(as.numeric(table(X$q[!duplicated(X$week)])), c(14, rep(13, 26), 8)), "360 weeks; quarters of 13 weeks, first 14, last 8")
 check(all(r1$breakdown$breakdown_M[c(1, 3)] > 0), "breakdown values are positive for a real effect")
-check(r1$verdict == "A HOLDS", "verdict: A holds")
+check(r1$verdict == "A HOLDS" && r1$size_ratio < .5, "verdict: A holds, size rule passed")
 check(nrow(r1$families) == 6 && all(r1$families$e1 > r1$main$e1), "no non-political family falls as much")
 check(all(c("campaign weeks removed", "without Pages with political ads") %in% r1$robustness$spec), "robustness rows present")
 check(file.exists(file.path(dir, "figC1_event_study_IT.png")), "figure written")
@@ -82,7 +82,8 @@ check(did$verdict != "A HOLDS" && abs(did$h1[["est"]]) < .15, "null: no attribut
 if (PART == "trend") {
 cat("\n######## 3. steady decline of politicians, then a rebound, no step at the policy date\n")
 sim(function(w) -.0035 * pmin(as.numeric(w - weeks[1]) / 7, 261) + .5 * (w >= as.Date("2025-01-05")), 3); source("did_account.R")
-check(did$h1[["p"]] < .05 && !did$checks[["pretrend"]] && did$verdict != "A HOLDS", "a pre-trend is caught although H1 looks significant")
+check(did$h1[["p"]] < .05 && did$h2[["p"]] < .05 && !did$checks[["size_rule"]] && did$verdict != "A HOLDS", "the size rule catches a pre-trend although H1 and H2 look significant")
+check(!did$old_rule && did$pretrend_p < .05, "the replaced significance rule is still reported")
 check(did$breakdown$breakdown_M[2] < 1, "H1 does not survive a violation as large as the pre-trend")
 }
 cat("\nPart", PART, "passed\n")

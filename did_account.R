@@ -267,13 +267,15 @@ repl <- do.call(rbind, lapply(setdiff(GROUPS, MAIN_GROUP), function(g) { x <- pa
 if (!is.null(repl)) show(repl)
 
 # --- 8. Reading fixed in advance ------------------------------------------------------------------------
-size_ratio <- max(abs(plc$est)) / min(abs(h1[["est"]]), abs(h2[["est"]]))   # reported, not part of the frozen rule
+size_ratio <- max(abs(plc$est)) / min(abs(h1[["est"]]), abs(h2[["est"]]))   # the size rule: must be below .5
 say("\nLargest placebo step as a share of the smaller of H1 and H2 (log scale): ", round(size_ratio, 2))
 H1_ok <- h1[["est"]] < 0 && h1[["p"]] < .05; H2_ok <- h2[["est"]] > 0 && h2[["p"]] < .05
-checks <- c(pretrend = pre_p >= .05, placebo_dates = all(plc$p_holm >= .05), permutation = all(perm_p < .05))
+checks <- c(size_rule = size_ratio < .5, permutation = all(perm_p < .05))
+old_rule <- pre_p >= .05 && all(plc$p_holm >= .05)               # replaced 22 Dec 2026, still reported
 verdict <- if (H1_ok && H2_ok && all(checks)) "A HOLDS" else "ATTRIBUTION NOT ESTABLISHED"
 say("\n8. Rules of plan_it_v3.md: H1 ", if (H1_ok) "holds" else "does not hold", ", H2 ", if (H2_ok) "holds" else "does not hold",
-    " | checks: ", paste(names(checks), ifelse(checks, "pass", "FAIL"), collapse = ", "), "\n   => ", verdict)
+    " | checks: ", paste(names(checks), ifelse(checks, "pass", "FAIL"), collapse = ", "), "\n   => ", verdict,
+    "\n   (Replaced rule, no significant pre-trend or placebo date: ", if (old_rule) "pass" else "FAIL", ")")
 
 # --- Figure ---------------------------------------------------------------------------------------------
 es_tab$mid <- q_start(es_tab$q) + 45
@@ -287,5 +289,5 @@ g <- ggplot(es_tab, aes(mid, 100 * (exp(est) - 1))) +
        caption = "Change from the reference (2020 where available), 95% CI, errors clustered by account.\nGrey: policy period. Dotted: Meta's first tests, February 2021 (Italy not named).")
 ggsave(file.path(FIG_DIR, "figC1_event_study_IT.png"), g, width = 8, height = 4.6, dpi = 200, bg = "white")
 did <- list(main = main, h1 = h1, h2 = h2, robustness = rob, event_study = es_tab, pretrend_p = pre_p, placebo = plc,
-            families = fam, permutation_p = perm_p, breakdown = bd, replications = repl, checks = checks, size_ratio = size_ratio, verdict = verdict)
+            families = fam, permutation_p = perm_p, breakdown = bd, replications = repl, checks = checks, size_ratio = size_ratio, old_rule = old_rule, verdict = verdict)
 if (exists("OUT_FILE")) saveRDS(did, OUT_FILE)                         # aggregates only
