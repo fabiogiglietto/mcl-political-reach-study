@@ -23,6 +23,16 @@
 #
 # Post-level data never leaves the SRE. Only the aggregates written in step F
 # (weekly means by group) are candidates for export, as images or code.
+#
+# Optional settings, used by collect_it_v3.R; without them the script behaves as
+# it did for Brazil and Italy in December 2026:
+#   UNITS          tibble(unit, start, end) of UTC times, instead of whole years
+#   JOB_PREFIX     start of the job names (default "R3.9 comparison")
+#   JOB_WHAT       account set named in the job description
+#   ESTIMATE_ONLY  TRUE stops after the free estimates: no job, no budget
+#   SAME_MONTH     FALSE allows downloads in a later month (projects exempt from
+#                  the SRE's monthly deletion, as the Italian study is)
+# With UNITS set, step F saves the posts and stops before the weekly series.
 # =============================================================================
 
 if (!exists("COUNTRY")) COUNTRY <- "BR"
@@ -35,6 +45,14 @@ if (!exists("FINAL_IDS")) FINAL_IDS <- c(
 stopifnot("FINAL_IDS must be a non-empty character vector of MCL IDs" =
             is.character(FINAL_IDS) && length(FINAL_IDS) > 0 && all(grepl("^[0-9]{6,}$", FINAL_IDS)))
 FINAL_IDS <- unique(FINAL_IDS)
+
+if (!exists("UNITS")) UNITS <- NULL
+if (!exists("JOB_PREFIX")) JOB_PREFIX <- "R3.9 comparison"
+if (!exists("JOB_WHAT")) JOB_WHAT <- "Non-political comparison Pages for R3.9"
+if (!exists("ESTIMATE_ONLY")) ESTIMATE_ONLY <- FALSE
+if (!exists("SAME_MONTH")) SAME_MONTH <- TRUE
+finish <- function(msg) stop(structure(class = c("collect_done", "error", "condition"),
+                                       list(message = msg, call = NULL)))   # caught by the runner
 
 library(jsonlite)
 library(dplyr)
@@ -62,6 +80,12 @@ WINDOW <- list(BR = c("2021-01-03", "2025-12-27"), IT = c("2021-01-03", "2025-11
 stopifnot("COUNTRY must be IT or BR" = COUNTRY %in% names(WINDOW))
 WINDOW_START <- as.POSIXct(paste(WINDOW[[COUNTRY]][1], "00:00:00"), tz = "UTC")
 WINDOW_END   <- as.POSIXct(paste(WINDOW[[COUNTRY]][2], "23:59:59"), tz = "UTC")
+if (!is.null(UNITS)) {
+  stopifnot("UNITS needs unit, start, end" = all(c("unit", "start", "end") %in% names(UNITS)),
+            "UNITS must be distinct, ordered and not overlap" = !anyDuplicated(UNITS$unit) &&
+              all(UNITS$start < UNITS$end) && all(UNITS$start[-1] > UNITS$end[-nrow(UNITS)]))
+  WINDOW_START <- min(UNITS$start); WINDOW_END <- max(UNITS$end)
+}
 SPLIT_ABOVE  <- 90000          # a job's estimate must stay under this (the cap is 100,000)
 # Each paper's phases (as in comparison_pages_v2.R): T0..T3 starts, then window end + 1 day.
 PHASE_CUTS <- list(BR = c("2021-01-03", "2021-09-26", "2023-04-30", "2025-03-09", "2025-12-28"),
@@ -147,9 +171,9 @@ headroom <- function() {
 # A. Free positive control with the paper's exact fields string
 # =============================================================================
 pc <- mcl_get("facebook/posts/preview",
-              list("surface_ids" = list(FINAL_IDS[1]),
+              list("surface_ids" = as.list(if (is.null(UNITS)) FINAL_IDS[1] else head(FINAL_IDS, 250)),
                    "since" = as.integer(WINDOW_START),
-                   "until" = as.integer(as.POSIXct("2021-12-31 23:59:59", tz = "UTC")),
+                   "until" = as.integer(if (is.null(UNITS)) as.POSIXct("2021-12-31 23:59:59", tz = "UTC") else UNITS$end[1]),
                    "fields" = FIELDS, "limit" = 5L))
 if (!is.data.frame(pc$data) || nrow(pc$data) == 0) stop("positive control returned no rows")
 assert_fields(pc$data, "the preview with the paper's fields")
@@ -167,7 +191,7 @@ cat("Positive control OK:", paste(REQUIRED, collapse = ", "), "present\n")
 make_windows <- function(starts, ends) tibble(
   start = pmax(as.POSIXct(starts, tz = "UTC"), WINDOW_START),
   end   = pmin(as.POSIXct(ends, tz = "UTC"), WINDOW_END))
-YEARS <- make_windows(paste0(2021:2025, "-01-01 00:00:00"), paste0(2021:2025, "-12-31 23:59:59")) |>
+YEARS <- if (!is.null(UNITS)) UNITS else make_windows(paste0(2021:2025, "-01-01 00:00:00"), paste0(2021:2025, "-12-31 23:59:59")) |>
   mutate(unit = paste0("Y", 2021:2025))
 BATCH_TARGET <- 60000          # packing target; the re-estimate must stay under SPLIT_ABOVE
 BATCH_MAX_IDS <- 250L
@@ -177,6 +201,7 @@ estimate_ids <- function(ids, start, end) {
   tibble(est = as.numeric(e$estimated_results %||% NA), complete = isTRUE(e$expected_complete))
 }
 prorated_year_sizes <- function() {
+  if (!is.null(UNITS)) return(NULL)                        # sizes come from fit_batch() alone
   f <- file.path(OUT_ROOT, COUNTRY, "estimates.rds")       # written by comparison_pages_v2.R step 4
   if (!file.exists(f)) return(NULL)
   ph <- PHASE_CUTS[[COUNTRY]]
@@ -248,8 +273,10 @@ pending <- filter(chunks, !key %in% ledger$key)
 need <- BUDGET_MARGIN * sum(pending$est)
 room <- headroom()
 cat("To submit:", nrow(pending), "chunks | need ~", round(need), "| headroom", room, "\n")
-if (need > room) stop("Not enough budget for all chunks (need ", round(need), ", have ", room,
+if (need > room && !ESTIMATE_ONLY) stop("Not enough budget for all chunks (need ", round(need), ", have ", room,
                       "). Shorten FINAL_IDS or ask Meta to raise max_usage_limit.")
+
+if (ESTIMATE_ONLY) finish("estimates only: nothing submitted")
 
 # =============================================================================
 # D + E. Guarded submissions, then downloads in the same month
@@ -270,7 +297,7 @@ already_submitted_by_name <- function(name) {   # second guard; async/queries ca
 download_job <- function(i) {
   l <- read_ledger(); row <- l[i, ]
   if (!is.na(row$file) && nzchar(row$file)) return(invisible())
-  if (row$month != format(Sys.Date(), "%Y-%m"))
+  if (SAME_MONTH && row$month != format(Sys.Date(), "%Y-%m"))
     stop("Job ", row$job_id, " was submitted in ", row$month,
          ": it did not survive the monthly wipe. Resubmit that chunk (costs budget again).")
   job <- client$get_async_job(job_id = row$job_id)
@@ -301,8 +328,8 @@ free_one_slot <- function() {
 for (k in seq_len(nrow(pending))) {
   ch <- pending[k, ]
   if (ch$key %in% read_ledger()$key) next                      # guard 1: ledger
-  name <- paste("R3.9 comparison", ch$key, LABEL)
-  if (already_submitted_by_name(paste("R3.9 comparison", ch$key)))  # guard 2: query names
+  name <- paste(JOB_PREFIX, ch$key, LABEL)
+  if (already_submitted_by_name(paste(JOB_PREFIX, ch$key)))  # guard 2: query names
     stop("A query named like '", name, "' already exists: add it to the ledger by hand, do not resubmit")
   while (JOB_MODE == "SNAPSHOT" && active_snapshots() >= MAX_SNAPSHOTS) {
     if (!FREE_SLOTS_BY_DELETING) stop("Snapshot slots exhausted (", MAX_SNAPSHOTS, ")")
@@ -316,7 +343,7 @@ for (k in seq_len(nrow(pending))) {
     "fields" = FIELDS,
     "mode" = JOB_MODE,
     "name" = name,
-    "description" = paste("Non-political comparison Pages for R3.9 (", length(ch$page_ids[[1]]), "Pages), MCL v6.0,",
+    "description" = paste(JOB_WHAT, "(", length(ch$page_ids[[1]]), "accounts), MCL v6.0,",
                           format(ch$start, "%Y-%m-%d"), "to", format(ch$end, "%Y-%m-%d"))))$text)
   write_ledger(bind_rows(read_ledger(), tibble(               # written before anything else
     key = ch$key, job_id = as.character(res$id), query_id = as.character(res$query_id %||% NA),
@@ -355,6 +382,8 @@ cat("Dropped", n_no_surface, "posts without surface.id\n")
 stopifnot("posts from pages outside FINAL_IDS" = all(posts$surface.id %in% FINAL_IDS))
 cat("Rows:", n_raw, "downloaded,", nrow(posts), "after window and de-duplication\n")
 saveRDS(posts, file.path(OUT_DIR, paste0("comparison_posts_", COUNTRY, ".rds")))  # stays in the SRE
+
+if (!is.null(UNITS)) finish(paste(nrow(posts), "posts saved"))
 
 # Same date and week definitions as notebooks 01-02: UTC date, Sunday weeks
 # (lubridate::floor_date(date, "week") with the default week_start = 7).
