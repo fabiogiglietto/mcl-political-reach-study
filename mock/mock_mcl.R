@@ -196,7 +196,7 @@ client <- list(
   post = function(path, params = NULL, body = NULL) {
     mock$log <- c(mock$log, paste("POST", path))
     stopifnot("mock: only facebook/posts/job is supported" = path == "facebook/posts/job")
-    stopifnot("mode must be SNAPSHOT" = identical(params$mode, "SNAPSHOT"),
+    stopifnot("mode must be SNAPSHOT or LIVE" = params$mode %in% c("SNAPSHOT", "LIVE"),
               "name required" = nzchar(params$name %||% ""),
               "description required" = nzchar(params$description %||% ""),
               "surface_ids must be a list" = is.list(params$surface_ids))
