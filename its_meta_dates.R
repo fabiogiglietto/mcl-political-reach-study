@@ -25,6 +25,16 @@
 # Inputs set in an earlier cell (defaults below): COUNTRY, WEEKLY_FILE,
 # COMP_FILE, and optionally POL_GROUP (the politicians' main_list value;
 # default MPs_Reelected, else MPs).
+#
+# WINDOW, Italy only: "paper" (3 Jan 2021 - 29 Nov 2025, settings as published) or
+# "long" (from 5 Jan 2020, plan_it_v3.md; needs events_it.R in the same folder).
+# Default: "long" if WEEKLY_FILE starts before 2021. The long window
+#   - adds dummies for the 2020, 2025 and 2026 referendums and the 2021 crisis;
+#   - adds a step when Meta stopped political ads in the EU, 6 Oct 2025;
+#   - treats February 2021 as a placebo: it stays in the model, but the joint
+#     test covers only the four policy dates from October 2021 and the reversal;
+#   - uses minimum segments of 38 weeks, the paper's value, in Bai-Perron.
+# BREAKS (optional): T1-T3 found on the long window, tested beside the paper's.
 # =============================================================================
 
 suppressMessages({library(dplyr); library(strucchange)})
@@ -54,7 +64,7 @@ ELECTIONS <- list(
   BR = list(main   = list(general_2022 = c("2022-08-16", "2022-11-05"), municipal_2024 = c("2024-08-16", "2024-11-02"))))
 PAPER <- list(IT = c(T1 = "2021-09-19", T2 = "2023-01-01", T3 = "2025-03-09"),
               BR = c(T1 = "2021-09-26", T2 = "2023-04-30", T3 = "2025-03-09"))
-H_TRIM <- 0.15; MAX_BREAKS <- 5L
+H_TRIM <- 0.15; MAX_BREAKS <- 5L; NOT_POLICY <- character(0)
 stopifnot("COUNTRY must be IT or BR" = COUNTRY %in% names(META), "WEEKLY_FILE missing" = file.exists(WEEKLY_FILE))
 
 # --- Helpers ------------------------------------------------------------------
@@ -78,7 +88,7 @@ its_fit <- function(y, week, dates, elections) {
   fit <- lm.fit(X, y); e <- fit$residuals; n <- length(y)
   L <- floor(4 * (n / 100)^(2 / 9)); V <- nw_vcov(X, e, L)
   b <- fit$coefficients; se <- sqrt(diag(V))
-  k <- names(dates)
+  k <- setdiff(names(dates), NOT_POLICY)
   wald_p <- if (length(k)) pchisq(drop(t(b[k]) %*% solve(V[k, k]) %*% b[k]), length(k), lower.tail = FALSE) else NA
   list(b = b, se = se, p = 2 * pnorm(-abs(b / se)), wald_p = wald_p,
        bic = n * log(sum(e^2) / n) + ncol(X) * log(n), ar1 = cor(e[-1], e[-n]), n = n, L = L)
@@ -125,7 +135,21 @@ if (!grp %in% grps) stop("set POL_GROUP in the settings cell to one of: ", paste
                          " (the paper's discovery group, the re-elected legislators)")
 d <- wk |> filter(main_list == grp) |> arrange(week)
 if (anyDuplicated(as.Date(d$week))) stop("group ", grp, " has several rows per week in WEEKLY_FILE")
-dates <- META[[COUNTRY]]; el <- ELECTIONS[[COUNTRY]]$main
+dates <- META[[COUNTRY]]; el <- ELECTIONS[[COUNTRY]]$main; el_wide <- ELECTIONS[[COUNTRY]]$config
+win <- if (exists("WINDOW")) WINDOW else if (COUNTRY == "IT" && min(as.Date(d$week)) < as.Date("2021-01-03")) "long" else "paper"
+stopifnot("WINDOW must be paper or long" = win %in% c("paper", "long"), "the long window is defined for Italy only" = win == "paper" || COUNTRY == "IT")
+if (win == "long") {
+  source("events_it.R")
+  if (min(as.Date(d$week)) != WIN_LONG[1]) stop("the long window must start on ", WIN_LONG[1])
+  d <- d[as.Date(d$week) <= WIN_LONG[2], ]; wks <- as.Date(d$week)
+  if (length(wks) != as.integer(diff(range(wks))) / 7 + 1) stop("weeks are missing from WEEKLY_FILE")
+  dates <- c(dates, eu_ads_end = EU_ADS_END); NOT_POLICY <- c(PLACEBO_IT, "eu_ads_end"); H_TRIM <- 38L
+  el_wide <- modifyList(EVENTS_IT, el_wide); el <- EVENTS_IT
+  seen <- function(x) Filter(function(w) any(wks >= wk_of(w[1]) & wks <= as.Date(w[2])), x)   # a file that ends earlier
+  el <- seen(el); el_wide <- seen(el_wide); dates <- dates[wk_of(dates) <= max(wks)]
+  cat("Long window. Placebo date:", PLACEBO_IT, "| joint tests on:", paste(setdiff(names(dates), NOT_POLICY), collapse = ", "),
+      "\n  events:", paste(names(el), collapse = ", "), "\n")
+} else if (COUNTRY == "IT") d <- d[as.Date(d$week) >= as.Date("2021-01-03") & as.Date(d$week) <= as.Date("2025-11-23"), ]
 METRICS <- intersect(c("avg_views", "avg_reactions", "avg_shares", "avg_comments"), names(d))
 stopifnot("WEEKLY_FILE has none of avg_views, avg_reactions, avg_shares, avg_comments" = length(METRICS) > 0)
 cat("Country", COUNTRY, "| group", grp, "|", nrow(d), "weeks |", format(min(as.Date(d$week))), "to", format(max(as.Date(d$week))), "\n")
@@ -135,7 +159,7 @@ fits <- lapply(METRICS, function(m) its_fit(log(d[[m]]), d$week, dates, el)); na
 terms <- c(names(dates), names(el))
 tab <- sapply(fits, function(f) fmt(f$b[terms], f$p[terms])); rownames(tab) <- terms
 colnames(tab) <- sub("avg_", "", METRICS); print(noquote(tab))
-cat("  joint Wald (all Meta steps) p:", paste(sub("avg_", "", METRICS), signif(sapply(fits, `[[`, "wald_p"), 2), collapse = "  "),
+cat(paste0("  joint Wald (", if (length(NOT_POLICY)) "policy dates and reversal" else "all Meta steps", ") p:"), paste(sub("avg_", "", METRICS), signif(sapply(fits, `[[`, "wald_p"), 2), collapse = "  "),
     "| residual AR(1):", paste(round(sapply(fits, `[[`, "ar1"), 2), collapse = " "), "| NW lag", fits[[1]]$L, "\n")
 
 cat("\n1b. Fit (BIC, lower is better), log scale, election dummies in every model.\n")
@@ -151,9 +175,9 @@ bic_tab <- sapply(METRICS, function(m) {
 })
 colnames(bic_tab) <- sub("avg_", "", METRICS); print(round(bic_tab, 1))
 
-if (!is.null(ELECTIONS[[COUNTRY]]$config)) {
+if (!is.null(el_wide)) {
   cat("\n  Robustness, the config's wider election windows: Meta steps, % change (HAC p)\n")
-  f2 <- lapply(METRICS, function(m) its_fit(log(d[[m]]), d$week, dates, ELECTIONS[[COUNTRY]]$config))
+  f2 <- lapply(METRICS, function(m) its_fit(log(d[[m]]), d$week, dates, el_wide))
   t2 <- sapply(f2, function(f) fmt(f$b[names(dates)], f$p[names(dates)])); rownames(t2) <- names(dates)
   colnames(t2) <- sub("avg_", "", METRICS); print(noquote(t2))
 }
@@ -245,12 +269,15 @@ if (exists("gd")) {
   show_steps <- function(lbl, y, week) { f <- its_fit(y, week, pb, el)
     cat(sprintf("  %-9s", lbl), paste(names(pb), fmt(f$b[names(pb)], f$p[names(pb)]), collapse = " | "),
         "| Wald p", signif(f$wald_p, 2), "| BIC", round(f$bic, 1), "\n") }
-  cat("\n4. Sensitivity: steps at the paper's breaks (", paste(names(pb), pb, collapse = ", "),
+  for (own_breaks in unique(c(FALSE, exists("BREAKS")))) {
+  if (own_breaks) { stopifnot("BREAKS needs the names T1, T2, T3" = identical(names(BREAKS), c("T1", "T2", "T3"))); pb <- BREAKS }
+  cat("\n4. Sensitivity: steps at the", if (own_breaks) "long window's" else "paper's", "breaks (", paste(names(pb), pb, collapse = ", "),
       "), % change in the weekly mean (HAC p). Elections as dummies.\n")
   show_steps("pol", log(gd$pol), gd$week); show_steps("comp", log(gd$comp), gd$week)
   show_steps("gap", log(gd$pol) - log(gd$comp), gd$week)
   if (exists("g2")) {
     show_steps("pol_own", log(g2$pol_own), g2$week); show_steps("comp_own", log(g2$comp_own), g2$week)
     show_steps("gap_own", log(g2$pol_own) - log(g2$comp_own), g2$week)
+  }
   }
 }

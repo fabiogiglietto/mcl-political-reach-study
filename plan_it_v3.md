@@ -102,3 +102,12 @@ Meta never confirmed Italian dates. Audience interest in politics may have chang
 - **Checks:** the weekly comparison and the breakpoint tests are run under both rules, and test A is repeated with the paper's rule in both groups. The verdict stays on the new rule. If H1, H2 or the size rule holds in one version and not in the other, the paper says so.
 - **Already known when deciding:** for re-elected MPs, the new rule makes the first fall in views larger (about -57% instead of -51%) and the recovery smaller (about +124% instead of +135%).
 - **Seen after the decision, on the weekly own-posts gap of 2021-2025:** the steps of February and October 2021 are -25% and -47% (-29% and -43% under the paper's rule), a ratio of 0.45 on the log scale instead of 0.61. The size rule of test A (limit 0.5) is not changed; it is applied to the account-level estimates on the full window.
+
+**23 December 2026, settings of the weekly and account-level comparisons on the long window (`its_meta_dates.R`, `estimand_account.R`), before any 2026 data were collected.** The windows are in one file, `events_it.R`, which `did_account.R` reads too.
+
+- Dates checked on Meta's page (23 December 2026): all match, and Italy is not named. **Correction:** for 13 October 2021 the page says "more countries around the world"; it does not give the number "about 75" used above. The paper should cite the page's wording, or another source for the number.
+- The end of political ads in the EU is dated 6 October 2025, from Meta's own update.
+- February 2021 stays in the weekly model as a placebo step. The joint test covers only October 2021, July 2022, April 2023, September 2024 and January 2025.
+- Bai-Perron on the weekly gap uses the same 38-week minimum segment.
+- Account level: T0 starts in January 2020 and the phases are cut at the long window's breakpoints, with the paper's as an alternative. Extra rows: without campaign and event weeks; T3 ending before 5 October 2025; T0 from January 2021.
+- On the paper's window both scripts give the same output as before.
