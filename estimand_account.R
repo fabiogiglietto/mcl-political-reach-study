@@ -26,6 +26,13 @@
 # RANK_FAMILY (data/frame/rank_{COUNTRY}.R) and the discovery file pages.rds
 # beside COMP_FILE or one folder up. The imputation functions from
 # scripts/utils.R must be defined in an earlier cell, as for collect_v2.R.
+#
+# WINDOW, Italy only: "paper" or "long" (T0 from 5 Jan 2020, T3 to 28 Nov 2026;
+# needs events_it.R in the same folder). Default: "long" if the posts start
+# before 2021. BREAKS: c(T1 =, T2 =, T3 =) from the breakpoint tests on the long
+# window; without it the phases are cut at the paper's dates. The long window adds
+# rows without campaign and event weeks, with T3 ending before Meta stopped
+# political ads in the EU, and with T0 from January 2021.
 # =============================================================================
 
 suppressMessages(library(dplyr))
@@ -66,6 +73,17 @@ pol <- tibble(id = as.character(pp$surface.id), week = as.Date(pp$week),
               is_page = if (!is.na(TYPE_COL)) tolower(pp[[TYPE_COL]]) == "page" else NA,
               group = "pol")
 rm(pp); invisible(gc())
+
+win <- if (exists("WINDOW")) WINDOW else if (COUNTRY == "IT" && min(pol$week) < as.Date("2021-01-03")) "long" else "paper"
+stopifnot("WINDOW must be paper or long" = win %in% c("paper", "long"), "the long window is defined for Italy only" = win == "paper" || COUNTRY == "IT")
+if (win == "long") {
+  source("events_it.R")
+  if (min(pol$week) != WIN_LONG[1]) stop("the long window must start on ", WIN_LONG[1])
+  if (exists("BREAKS")) stopifnot("BREAKS needs the names T1, T2, T3" = identical(names(BREAKS), c("T1", "T2", "T3")))
+  PHASE_CUTS$IT <- c(as.character(WIN_LONG[1]), if (exists("BREAKS")) unname(as.character(BREAKS)) else PHASE_CUTS$IT[2:4], as.character(WIN_LONG[2] + 7))
+  cat("Long window, phases cut at", if (exists("BREAKS")) "its own" else "the paper's", "breakpoints:", paste(PHASE_CUTS$IT, collapse = ", "),
+      "| last week", format(max(pol$week)), "\n")
+}
 
 # --- Comparison Pages: own collection, the paper's imputation -------------------
 OUT_DIR <- dirname(COMP_FILE)
@@ -187,7 +205,10 @@ rob <- list(
   if (any(!is.na(meta$wiki_rank))) estimate("(v) own, w/o top 10% pageviews", own,
      keep_comp = meta$id[!is.na(meta$wiki_rank) & meta$wiki_rank > quantile(meta$wiki_rank, .1, na.rm = TRUE)]),
   if (any(!is.na(meta$political_ads))) estimate("(vii) own, w/o political-ads Pages", own,
-     keep_comp = meta$id[meta$political_ads %in% FALSE]))
+     keep_comp = meta$id[meta$political_ads %in% FALSE]),
+  if (win == "long") estimate("(viii) own, w/o campaign and event weeks", filter(own, is.na(in_event(week)))),
+  if (win == "long") estimate("(ix) own, T3 before the EU ads stop", filter(own, week < wk_of(EU_ADS_END))),
+  if (win == "long") estimate("(x) own, T0 from January 2021", filter(own, week >= WIN_PAPER[1])))
 rob <- do.call(rbind, Filter(Negate(is.null), rob))
 print(rob, row.names = FALSE)
 skipped <- c(if (all(is.na(own$video))) "(i) no content_type column",
