@@ -27,7 +27,7 @@
 # Inputs set in an earlier cell (as for estimand_account.R): WEEKLY_FILE (the
 # cleaned_posts file sits beside it), COMP_FILE (comparison_posts_IT.rds beside
 # it, pages.rds beside or one folder up), RANK_USERNAMES and RANK_FAMILY for
-# the family test. page_language.R must be in the same folder.
+# the family test. page_language.R and events_it.R must be in the same folder.
 # scripts/utils.R's imputation functions must be defined. Posts whose reaction,
 # share or comment count is missing are kept in both groups; if there are any, the
 # main contrast is repeated with the paper's rule, which removes them.
@@ -46,20 +46,13 @@ stopifnot("WEEKLY_FILE missing" = exists("WEEKLY_FILE") && file.exists(WEEKLY_FI
             exists("impute_views") && exists("calculate_imputation_params"))
 say <- function(...) cat(..., "\n", sep = "")
 
-source("page_language.R")
+source("page_language.R"); source("events_it.R")
 
 # --- Fixed in advance ----------------------------------------------------------
 POLICY <- as.Date("2021-10-10"); REVERSAL <- as.Date("2025-01-05")
-EU_ADS <- as.Date("2025-10-05")                                        # week Meta stopped EU political ads
+EU_ADS <- wk_of(EU_ADS_END)                                            # week Meta stopped EU political ads
 FEB21  <- as.Date("2021-02-14")                                        # week of the first tests: placebo for Italy
-wk_of <- function(x) { x <- as.Date(x); x - as.integer(format(x, "%w")) }
-# Elections as in its_meta_dates.R; referendums from 30 days before to a week after the vote
-EVENTS <- list(ref_2020 = c("2020-08-21", "2020-09-28"), crisis_2021 = c("2021-01-13", "2021-02-13"),
-               general_2022 = c("2022-08-01", "2022-10-01"), eu_2024 = c("2024-05-01", "2024-06-15"),
-               ref_2025 = c("2025-05-09", "2025-06-16"), ref_2026 = c("2026-02-20", "2026-03-30"))
-ev_name <- function(w) { out <- rep(NA_character_, length(w))
-  for (e in names(EVENTS)) out[w >= wk_of(EVENTS[[e]][1]) & w <= as.Date(EVENTS[[e]][2])] <- e
-  out }
+EVENTS <- EVENTS_IT; ev_name <- in_event
 q_of <- function(w) floor(as.numeric(w - POLICY) / 91)
 q_start <- function(q) POLICY + 91 * q
 
