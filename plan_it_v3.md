@@ -105,7 +105,7 @@ Meta never confirmed Italian dates. Audience interest in politics may have chang
 
 **23 December 2026, settings of the weekly and account-level comparisons on the long window (`its_meta_dates.R`, `estimand_account.R`), before any 2026 data were collected.** The windows are in one file, `events_it.R`, which `did_account.R` reads too.
 
-- Dates checked on Meta's page (23 December 2026): all match, and Italy is not named. **Correction:** for 13 October 2021 the page says "more countries around the world"; it does not give the number "about 75" used above. The paper should cite the page's wording, or another source for the number.
+- Dates checked on Meta's page (23 December 2026): all match, and Italy is not named. **Correction:** for 13 October 2021 the page says "more countries around the world"; it does not give the number "about 75" used above. **Decided by the authors (28 December 2026):** the paper uses Meta's wording, "more countries around the world", and gives no number.
 - The end of political ads in the EU is dated 6 October 2025, from Meta's own update.
 - February 2021 stays in the weekly model as a placebo step. The joint test covers only October 2021, July 2022, April 2023, September 2024 and January 2025.
 - Bai-Perron on the weekly gap uses the same 38-week minimum segment.
